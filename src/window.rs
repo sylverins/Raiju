@@ -491,7 +491,7 @@ impl Render for Workspace {
                             {
                                 udp.complete_payload(payload).and_then(|message| {
                                     let header = parse_dns_header(message).ok()?;
-                                    let question = parse_first_dns_question(message).ok()??;
+                                    let question = parse_first_dns_question(message).ok()?;
                                     let answers = parse_dns_answers(message);
                                     Some((header, question, answers))
                                 })

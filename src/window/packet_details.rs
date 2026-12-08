@@ -10,7 +10,7 @@ use raiju_core::{
 
 type ParsedDns<'a> = (
     DnsHeader,
-    DnsQuestion,
+    Option<DnsQuestion>,
     Result<Vec<DnsAnswer<'a>>, DnsParseError>,
 );
 
@@ -491,7 +491,7 @@ impl Workspace {
     fn render_dns_section(
         &self,
         header: DnsHeader,
-        question: DnsQuestion,
+        question: Option<DnsQuestion>,
         answers: Result<Vec<DnsAnswer<'_>>, DnsParseError>,
         cx: &Context<Self>,
     ) -> impl IntoElement {
@@ -510,11 +510,16 @@ impl Workspace {
                         "DNS Query"
                     })
                     .child(format!("Transaction ID 0x{:04x}", header.transaction_id))
-                    .child(format_dns_name(&question.labels))
-                    .child(format!(
-                        "Question type {} and class {}",
-                        question.qtype, question.qclass
-                    ))
+                    .children(question.map(|question| {
+                        div()
+                            .flex()
+                            .flex_col()
+                            .child(format_dns_name(&question.labels))
+                            .child(format!(
+                                "Question type {} and class {}",
+                                question.qtype, question.qclass
+                            ))
+                    }))
                     .children(match answers {
                         Ok(answers) if !answers.is_empty() => {
                             Some(this.render_dns_answers(answers, cx))
