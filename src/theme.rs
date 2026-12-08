@@ -1,0 +1,12 @@
+pub(crate) const BACKGROUND: u32 = 0x161616;
+pub(crate) const BORDER: u32 = 0x3A3A3A;
+pub(crate) const SCROLLBAR_TRACK: u32 = 0x161616;
+pub(crate) const SCROLLBAR_THUMB: u32 = 0x727272;
+pub(crate) const SCROLLBAR_THUMB_HOVER: u32 = 0x3B3B3B;
+pub(crate) const SELECTION_BACKGROUND: u32 = 0x453456;
+pub(crate) const FIELD_PREVIEW_BACKGROUND: u32 = 0x30263B;
+pub(crate) const TEXT: u32 = 0xF2F4F8;
+pub(crate) const MUTED_TEXT: u32 = 0x9AA1AB;
+pub(crate) const BUTTON_HOVER: u32 = 0x262626;
+pub(crate) const MENU_BACKGROUND: u32 = 0x1C1C1C;
+pub(crate) const INPUT_FOCUS_BORDER: u32 = 0xA786CE;

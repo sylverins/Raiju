@@ -1,0 +1,380 @@
+use gpui::{
+    Action, Bounds, Context, ElementInputHandler, EntityInputHandler, EventEmitter, FocusHandle,
+    MouseButton, Pixels, Point, Role, SharedString, TextAlign, TextRun, UTF16Selection, Window,
+    actions, canvas, deferred, div, fill, point, prelude::*, px, relative, rgb, size,
+};
+use std::ops::Range;
+
+actions!(
+    filter_input,
+    [
+        FilterBackspace,
+        FilterPaste,
+        FilterLeft,
+        FilterRight,
+        FilterHome,
+        FilterEnd
+    ]
+);
+
+pub(crate) struct FilterInput {
+    draft: String,
+    caret: usize,
+    focus_handle: FocusHandle,
+}
+
+pub(crate) struct FilterDraftChanged;
+
+impl EventEmitter<FilterDraftChanged> for FilterInput {}
+
+impl FilterInput {
+    pub(crate) fn new(cx: &mut Context<Self>) -> Self {
+        Self {
+            draft: "".into(),
+            caret: 0,
+            focus_handle: cx.focus_handle(),
+        }
+    }
+
+    pub(crate) fn draft(&self) -> &str {
+        &self.draft
+    }
+
+    pub(crate) fn clear(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let end = self.draft.len();
+        self.replace_draft_range(0..end, "", window, cx);
+    }
+
+    fn replace_draft_range(
+        &mut self,
+        range: Range<usize>,
+        text: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if range.is_empty() && text.is_empty() {
+            return;
+        }
+
+        let single_line = text.replace("\r\n", " ").replace(['\r', '\n'], " ");
+        let insertion_start = range.start;
+        self.draft.replace_range(range, &single_line);
+        self.caret = insertion_start + single_line.len();
+        window.notify_text_input_changed(&self.focus_handle);
+        cx.emit(FilterDraftChanged);
+        cx.notify();
+    }
+
+    fn move_caret(&mut self, offset: usize, window: &Window, cx: &mut Context<Self>) {
+        if self.caret != offset {
+            self.caret = offset;
+            window.notify_text_selection_changed(&self.focus_handle);
+            cx.notify();
+        }
+    }
+
+    fn on_backspace(&mut self, _: &FilterBackspace, window: &mut Window, cx: &mut Context<Self>) {
+        let caret = self.caret;
+        if let Some((start, _)) = self.draft[..caret].char_indices().next_back() {
+            self.replace_draft_range(start..caret, "", window, cx);
+        }
+    }
+
+    fn on_paste(&mut self, _: &FilterPaste, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
+            let caret = self.caret;
+            self.replace_draft_range(caret..caret, &text, window, cx);
+        }
+    }
+}
+
+impl Render for FilterInput {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let is_empty = self.draft.is_empty();
+        let label: SharedString = if is_empty {
+            "Display filter...".into()
+        } else {
+            self.draft.clone().into()
+        };
+        let input = cx.entity();
+        let focus_handle = self.focus_handle.clone();
+        let caret = self.caret;
+        let line_height = window.line_height();
+        let prefix = self.draft.trim_start();
+        let suggestions = if self.focus_handle.is_focused(window)
+            && self.caret == self.draft.len()
+            && !prefix.chars().any(char::is_whitespace)
+        {
+            raiju_core::suggest_filter_names(prefix)
+        } else {
+            Vec::new()
+        };
+        let text_line = canvas(
+            |_, _, _| {},
+            move |bounds, _, window, cx| {
+                let focused = focus_handle.is_focused(window);
+                window.handle_input(&focus_handle, ElementInputHandler::new(bounds, input), cx);
+
+                let style = window.text_style();
+                let run = TextRun {
+                    len: label.len(),
+                    font: style.font(),
+                    color: if is_empty {
+                        rgb(0x9a9a9a).into()
+                    } else {
+                        style.color
+                    },
+                    background_color: None,
+                    underline: None,
+                    strikethrough: None,
+                };
+                let font_size = style.font_size.to_pixels(window.rem_size());
+                let line = window
+                    .text_system()
+                    .shape_line(label, font_size, &[run], None);
+
+                let caret_width = px(1.0);
+                let caret_x = line.x_for_index(caret);
+                let right_edge = (bounds.size.width - caret_width).max(px(0.0));
+                let scroll_x = (caret_x - right_edge).max(px(0.0));
+                let origin = point(bounds.left() - scroll_x, bounds.top());
+
+                let _ = line.paint(origin, line_height, TextAlign::Left, None, window, cx);
+
+                if focused {
+                    window.paint_quad(fill(
+                        Bounds::new(
+                            point(origin.x + caret_x, origin.y),
+                            size(caret_width, line_height),
+                        ),
+                        rgb(0xffffff),
+                    ));
+                }
+            },
+        )
+        .w_full()
+        .h(line_height);
+
+        let input = div()
+            .id("display-filter-input")
+            .flex()
+            .items_center()
+            .gap_1()
+            .px_2()
+            .py_1()
+            .rounded_md()
+            .border_1()
+            .border_color(rgb(0x454545))
+            .bg(rgb(0x181818))
+            .overflow_hidden()
+            .key_context("FilterInput")
+            .track_focus(&self.focus_handle)
+            .on_action(cx.listener(Self::on_backspace))
+            .on_action(cx.listener(Self::on_paste))
+            .on_action(cx.listener(|this, _: &FilterLeft, window, cx| {
+                let previous = this.draft[..this.caret]
+                    .char_indices()
+                    .next_back()
+                    .map_or(0, |(offset, _)| offset);
+                this.move_caret(previous, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &FilterRight, window, cx| {
+                let next = this.draft[this.caret..]
+                    .chars()
+                    .next()
+                    .map_or(this.caret, |ch| this.caret + ch.len_utf8());
+                this.move_caret(next, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &FilterHome, window, cx| {
+                this.move_caret(0, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &FilterEnd, window, cx| {
+                this.move_caret(this.draft.len(), window, cx);
+            }))
+            .focus(|style| style.border_color(rgb(crate::theme::INPUT_FOCUS_BORDER)))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, window, cx| {
+                    window.focus(&this.focus_handle, cx);
+                }),
+            )
+            .child(div().flex_1().min_w_0().overflow_hidden().child(text_line))
+            .child(filter_icon_button(
+                "filter-clear",
+                "×",
+                "Clear display filter",
+                crate::window::ClearDisplayFilter,
+            ))
+            .child(filter_icon_button(
+                "filter-apply",
+                "→",
+                "Apply display filter (Enter)",
+                crate::window::ApplyDisplayFilter,
+            ));
+
+        let has_suggestions = !suggestions.is_empty();
+        let menu = div()
+            .occlude()
+            .w_full()
+            .p_1()
+            .rounded_lg()
+            .shadow_lg()
+            .border_1()
+            .border_color(rgb(crate::theme::BORDER))
+            .bg(rgb(crate::theme::MENU_BACKGROUND))
+            .children(suggestions.into_iter().map(|name| {
+                div()
+                    .id(name)
+                    .cursor_pointer()
+                    .hover(|style| style.bg(rgb(crate::theme::BUTTON_HOVER)))
+                    .px_2()
+                    .py_0p5()
+                    .text_xs()
+                    .rounded_md()
+                    .child(name)
+                    .on_mouse_down(MouseButton::Left, |_, window, _| {
+                        window.prevent_default();
+                    })
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        let completion = if name.contains('.') {
+                            format!("{name} == ")
+                        } else {
+                            format!("{name} ")
+                        };
+
+                        let end = this.draft.len();
+                        window.focus(&this.focus_handle, cx);
+                        this.replace_draft_range(0..end, &completion, window, cx);
+                    }))
+            }));
+
+        div()
+            .relative()
+            .child(input)
+            .when(has_suggestions, |wrapper| {
+                wrapper.child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .right_0()
+                        .top(relative(1.0))
+                        .child(deferred(menu).priority(1)),
+                )
+            })
+    }
+}
+
+impl EntityInputHandler for FilterInput {
+    fn text_for_range(
+        &mut self,
+        _range: Range<usize>,
+        _adjusted_range: &mut Option<Range<usize>>,
+        _window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) -> Option<String> {
+        None
+    }
+
+    fn selected_text_range(
+        &mut self,
+        _ignore_disabled_input: bool,
+        _window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) -> Option<UTF16Selection> {
+        let offset = self.draft[..self.caret].encode_utf16().count();
+        Some(UTF16Selection {
+            range: offset..offset,
+            reversed: false,
+        })
+    }
+
+    fn marked_text_range(
+        &self,
+        _window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) -> Option<Range<usize>> {
+        None
+    }
+    fn unmark_text(&mut self, _window: &mut Window, _cx: &mut Context<Self>) {}
+
+    fn replace_and_mark_text_in_range(
+        &mut self,
+        _range: Option<Range<usize>>,
+        _new_text: &str,
+        _new_selected_range: Option<Range<usize>>,
+        _window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) {
+    }
+
+    fn bounds_for_range(
+        &mut self,
+        _range_utf16: Range<usize>,
+        _element_bounds: Bounds<Pixels>,
+        _window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) -> Option<Bounds<Pixels>> {
+        None
+    }
+
+    fn character_index_for_point(
+        &mut self,
+        _point: Point<Pixels>,
+        _window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) -> Option<usize> {
+        None
+    }
+
+    fn replace_text_in_range(
+        &mut self,
+        _range: Option<Range<usize>>,
+        text: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let caret = self.caret;
+        self.replace_draft_range(caret..caret, text, window, cx);
+    }
+}
+
+fn filter_icon_button(
+    id: &'static str,
+    icon: &'static str,
+    label: &'static str,
+    action: impl Action,
+) -> impl IntoElement {
+    div()
+        .id(id)
+        .role(Role::Button)
+        .aria_label(label)
+        .flex()
+        .items_center()
+        .justify_center()
+        .w(px(26.0))
+        .h(px(26.0))
+        .flex_shrink_0()
+        .rounded_md()
+        .cursor_pointer()
+        .hover(|button| button.bg(rgb(0x303030)))
+        .child(icon)
+        .tooltip(move |_, cx| cx.new(|_| FilterControlTooltip(label)).into())
+        .on_click(move |_, window, cx| {
+            window.dispatch_action(action.boxed_clone(), cx);
+        })
+}
+
+struct FilterControlTooltip(&'static str);
+
+impl Render for FilterControlTooltip {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .px_2()
+            .py_1()
+            .rounded_md()
+            .bg(rgb(0x303030))
+            .text_color(rgb(0xffffff))
+            .text_sm()
+            .child(self.0)
+    }
+}
