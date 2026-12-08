@@ -626,34 +626,43 @@ impl Render for Workspace {
                 has_client_decorations,
             ))
             .when(self.capture.is_some(), |body| {
-                let details_content =
-                    div()
-                        .flex()
-                        .flex_col()
-                        .flex_shrink_0()
-                        .min_w_full()
-                        .whitespace_nowrap()
-                        .px_2()
-                        .py_1()
-                        .children(
-                            self.selected_record()
-                                .map(|record| self.render_frame_section(record, cx)),
-                        )
-                        .children(selected_ethernet.map(|result| {
-                            self.render_ethernet_section(result.map(|frame| frame.header), cx)
-                        }))
-                        .children(selected_arp.map(|result| self.render_arp_section(result, cx)))
-                        .children(selected_ipv4.map(|result| self.render_ipv4_section(result, cx)))
-                        .children(selected_ipv6.map(|result| self.render_ipv6_section(result, cx)))
-                        .children(selected_udp.map(|(udp_start, result)| {
+                let details_content = div()
+                    .flex()
+                    .flex_col()
+                    .flex_shrink_0()
+                    .min_w_full()
+                    .whitespace_nowrap()
+                    .px_2()
+                    .py_1()
+                    .children(
+                        self.selected_record()
+                            .map(|record| self.render_frame_section(record, cx)),
+                    )
+                    .children(selected_ethernet.map(|result| {
+                        self.render_ethernet_section(result.map(|frame| frame.header), cx)
+                    }))
+                    .children(ethernet_payload.and_then(|(arp_start, _)| {
+                        selected_arp.map(|result| self.render_arp_section(arp_start, result, cx))
+                    }))
+                    .children(ethernet_payload.and_then(|(ipv4_start, _)| {
+                        selected_ipv4.map(|result| self.render_ipv4_section(ipv4_start, result, cx))
+                    }))
+                    .children(ethernet_payload.and_then(|(ipv6_start, _)| {
+                        selected_ipv6.map(|result| self.render_ipv6_section(ipv6_start, result, cx))
+                    }))
+                    .children(
+                        selected_udp.map(|(udp_start, result)| {
                             self.render_udp_section(udp_start, result, cx)
-                        }))
-                        .children(selected_icmpv4.map(|(icmp_start, result)| {
-                            self.render_icmpv4_section(icmp_start, result, cx)
-                        }))
-                        .children(selected_tcp.map(|(tcp_start, result)| {
+                        }),
+                    )
+                    .children(selected_icmpv4.map(|(icmp_start, result)| {
+                        self.render_icmpv4_section(icmp_start, result, cx)
+                    }))
+                    .children(
+                        selected_tcp.map(|(tcp_start, result)| {
                             self.render_tcp_section(tcp_start, result, cx)
-                        }));
+                        }),
+                    );
                 let details = self.render_packet_details_pane(details_content, cx);
                 let byte_divider = div()
                     .relative()

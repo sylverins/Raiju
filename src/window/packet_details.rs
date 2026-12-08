@@ -120,11 +120,16 @@ impl Workspace {
 
     pub(super) fn render_arp_section(
         &self,
+        arp_start: usize,
         result: Result<EthernetIpv4Arp, ArpParseError>,
         cx: &Context<Self>,
     ) -> impl IntoElement {
-        self.render_detail_section(DetailSection::Arp, "details-arp", "ARP", cx, |this, cx| {
-            match result {
+        self.render_detail_section(
+            DetailSection::Arp,
+            "details-arp",
+            "ARP",
+            cx,
+            move |this, cx| match result {
                 Ok(arp) => {
                     let label = match arp.operation {
                         1 => "ARP: Request".to_owned(),
@@ -138,29 +143,34 @@ impl Workspace {
                     div()
                         .flex()
                         .flex_col()
-                        .child(this.highlightable_field("arp-operation", label, 20..22, cx))
+                        .child(this.highlightable_field(
+                            "arp-operation",
+                            label,
+                            arp_start + 6..arp_start + 8,
+                            cx,
+                        ))
                         .child(this.highlightable_field(
                             "arp-sender-mac",
                             format!("Sender MAC: {}", format_mac(arp.sender_mac)),
-                            22..28,
+                            arp_start + 8..arp_start + 14,
                             cx,
                         ))
                         .child(this.highlightable_field(
                             "arp-sender-ip",
                             format!("Sender IPv4: {sender_ip}"),
-                            28..32,
+                            arp_start + 14..arp_start + 18,
                             cx,
                         ))
                         .child(this.highlightable_field(
                             "arp-target-mac",
                             format!("Target MAC: {}", format_mac(arp.target_mac)),
-                            32..38,
+                            arp_start + 18..arp_start + 24,
                             cx,
                         ))
                         .child(this.highlightable_field(
                             "arp-target-ip",
                             format!("Target IPv4: {target_ip}"),
-                            38..42,
+                            arp_start + 24..arp_start + 28,
                             cx,
                         ))
                 }
@@ -168,12 +178,13 @@ impl Workspace {
                 Err(ArpParseError::UnsupportedAddressFormat) => {
                     div().child("ARP: Unsupported address format")
                 }
-            }
-        })
+            },
+        )
     }
 
     pub(super) fn render_ipv4_section(
         &self,
+        ipv4_start: usize,
         result: Result<Ipv4Header, Ipv4ParseError>,
         cx: &Context<Self>,
     ) -> impl IntoElement {
@@ -182,7 +193,7 @@ impl Workspace {
             "details-ipv4",
             "IPv4",
             cx,
-            |this, cx| match result {
+            move |this, cx| match result {
                 Ok(ipv4) => {
                     let source = std::net::Ipv4Addr::from(ipv4.source);
                     let destination = std::net::Ipv4Addr::from(ipv4.destination);
@@ -193,31 +204,31 @@ impl Workspace {
                         .child(this.highlightable_field(
                             "ipv4-source",
                             format!("Source IPv4: {source}"),
-                            26..30,
+                            ipv4_start + 12..ipv4_start + 16,
                             cx,
                         ))
                         .child(this.highlightable_field(
                             "ipv4-destination",
                             format!("Destination IPv4: {destination}"),
-                            30..34,
+                            ipv4_start + 16..ipv4_start + 20,
                             cx,
                         ))
                         .child(this.highlightable_field(
                             "ipv4-header-length",
                             format!("Header Length: {} bytes", ipv4.header_len),
-                            14..15,
+                            ipv4_start..ipv4_start + 1,
                             cx,
                         ))
                         .child(this.highlightable_field(
                             "ipv4-total-length",
                             format!("Total Length: {} bytes", ipv4.total_len),
-                            16..18,
+                            ipv4_start + 2..ipv4_start + 4,
                             cx,
                         ))
                         .child(this.highlightable_field(
                             "ipv4-fragment-offset",
                             format!("Fragment Offset: {} bytes", ipv4.fragment_offset * 8),
-                            20..22,
+                            ipv4_start + 6..ipv4_start + 8,
                             cx,
                         ))
                         .child(this.highlightable_field(
@@ -226,13 +237,13 @@ impl Workspace {
                                 "Fragment Flags: DF={}, MF={}",
                                 ipv4.dont_fragment, ipv4.more_fragments
                             ),
-                            20..21,
+                            ipv4_start + 6..ipv4_start + 7,
                             cx,
                         ))
                         .child(this.highlightable_field(
                             "ipv4-protocol",
                             format!("Protocol: {}", ipv4.protocol),
-                            23..24,
+                            ipv4_start + 9..ipv4_start + 10,
                             cx,
                         ))
                 }
@@ -244,6 +255,7 @@ impl Workspace {
 
     pub(super) fn render_ipv6_section(
         &self,
+        ipv6_start: usize,
         result: Result<Ipv6Header, Ipv6ParseError>,
         cx: &Context<Self>,
     ) -> impl IntoElement {
@@ -252,38 +264,38 @@ impl Workspace {
             "details-ipv6",
             "IPv6",
             cx,
-            |this, cx| match result {
+            move |this, cx| match result {
                 Ok(ipv6) => div()
                     .flex()
                     .flex_col()
                     .child(this.highlightable_field(
                         "ipv6-source",
                         format!("Source IPv6: {}", ipv6.source),
-                        22..38,
+                        ipv6_start + 8..ipv6_start + 24,
                         cx,
                     ))
                     .child(this.highlightable_field(
                         "ipv6-destination",
                         format!("Destination IPv6: {}", ipv6.destination),
-                        38..54,
+                        ipv6_start + 24..ipv6_start + 40,
                         cx,
                     ))
                     .child(this.highlightable_field(
                         "ipv6-payload-length",
                         format!("Payload Length: {}", ipv6.payload_len),
-                        18..20,
+                        ipv6_start + 4..ipv6_start + 6,
                         cx,
                     ))
                     .child(this.highlightable_field(
                         "ipv6-next-header",
                         format!("Next Header: {}", ipv6.next_header),
-                        20..21,
+                        ipv6_start + 6..ipv6_start + 7,
                         cx,
                     ))
                     .child(this.highlightable_field(
                         "ipv6-hop-limit",
                         format!("Hop Limit: {}", ipv6.hop_limit),
-                        21..22,
+                        ipv6_start + 7..ipv6_start + 8,
                         cx,
                     )),
                 Err(Ipv6ParseError::Truncated) => div().child("IPv6: Incomplete header"),
