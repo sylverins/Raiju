@@ -67,10 +67,11 @@ pub struct PacketFacts {
 
 pub fn decode_packet_facts(frame: &[u8]) -> Option<PacketFacts> {
     let ethernet_frame = parse_ethernet_frame(frame).ok()?;
+    let payload_type_or_length = ethernet_frame.payload_type_or_length();
     let payload = frame.get(ethernet_frame.payload_range)?;
     let ethernet = ethernet_frame.header;
 
-    let network_endpoints = match parse_ethernet_payload(ethernet.type_or_length, payload) {
+    let network_endpoints = match parse_ethernet_payload(payload_type_or_length, payload) {
         Some(EthernetPayload::Ipv4(Ok(ipv4))) => {
             let (protocol, ports, icmp_echo) = ipv4_transport_facts(&ipv4, payload);
             Some(PacketFacts {

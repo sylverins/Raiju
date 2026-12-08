@@ -22,8 +22,8 @@ pub use model::{
 };
 
 pub use ethernet::{
-    EthernetFrame, EthernetHeader, TruncatedEthernetHeader, parse_ethernet_frame,
-    parse_ethernet_header,
+    EthernetFrame, EthernetFrameError, EthernetHeader, TruncatedEthernetHeader,
+    parse_ethernet_frame, parse_ethernet_header,
 };
 
 pub use ethernet_payload::{EthernetPayload, parse_ethernet_payload};

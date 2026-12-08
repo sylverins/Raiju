@@ -463,7 +463,7 @@ impl Render for Workspace {
         let selected_payload = selected_ethernet.as_ref().and_then(|result| {
             let frame = result.as_ref().ok()?;
             let (_, bytes) = ethernet_payload?;
-            parse_ethernet_payload(frame.header.type_or_length, bytes)
+            parse_ethernet_payload(frame.payload_type_or_length(), bytes)
         });
         let (selected_arp, selected_ipv4, selected_ipv6) = match selected_payload {
             Some(EthernetPayload::Arp(result)) => (Some(result), None, None),
@@ -638,9 +638,9 @@ impl Render for Workspace {
                         self.selected_record()
                             .map(|record| self.render_frame_section(record, cx)),
                     )
-                    .children(selected_ethernet.map(|result| {
-                        self.render_ethernet_section(result.map(|frame| frame.header), cx)
-                    }))
+                    .children(
+                        selected_ethernet.map(|result| self.render_ethernet_section(result, cx)),
+                    )
                     .children(ethernet_payload.and_then(|(arp_start, _)| {
                         selected_arp.map(|result| self.render_arp_section(arp_start, result, cx))
                     }))

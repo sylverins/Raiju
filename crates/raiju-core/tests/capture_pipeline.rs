@@ -1,6 +1,7 @@
 use pcap_file::pcap::{PcapPacket, PcapWriter};
 use raiju_core::{
-    LoadLimits, LoadStop, load_capture, matching_packet_indices, parse_display_filter,
+    LoadLimits, LoadStop, decode_packet_facts, load_capture, matching_packet_indices,
+    parse_display_filter, parse_ethernet_frame,
 };
 use std::time::Duration;
 
@@ -61,4 +62,25 @@ fn filters_loaded_packets_by_destination_address_and_port() {
         matching_packet_indices(&capture.packet_facts, &predicates),
         vec![1, 3],
     );
+}
+
+#[test]
+fn filters_udp_inside_a_single_vlan_tag() {
+    let untagged = udp_frame([192, 0, 2, 10], 2000);
+    let mut tagged = Vec::new();
+    tagged.extend_from_slice(&untagged[..12]);
+    tagged.extend_from_slice(&[0x81, 0x00, 0xb0, 0x0a]);
+    tagged.extend_from_slice(&untagged[12..]);
+
+    let frame = parse_ethernet_frame(&tagged).expect("parse tagged frame");
+    assert_eq!(frame.header.type_or_length, 0x8100);
+    assert_eq!(frame.payload_range.start, 18);
+
+    let tag = frame.vlan.expect("frame should contain a VLAN tag");
+    assert_eq!(tag.id, 10);
+    assert_eq!(tag.inner_type_or_length, 0x0800);
+
+    let facts = [decode_packet_facts(&tagged)];
+    let predicates = parse_display_filter("udp.dstport == 2000").expect("parse UDP filter");
+    assert_eq!(matching_packet_indices(&facts, &predicates), vec![0]);
 }

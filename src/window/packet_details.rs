@@ -2,10 +2,10 @@ use super::scrollbar::ScrollbarTarget;
 use super::{DetailSection, Workspace, format_mac};
 use gpui::{Context, Div, Stateful, div, prelude::*, px};
 use raiju_core::{
-    ArpParseError, DnsAnswer, DnsHeader, DnsParseError, DnsQuestion, EthernetHeader,
-    EthernetIpv4Arp, Icmpv4Echo, Icmpv4Header, Icmpv4ParseError, Ipv4Header, Ipv4ParseError,
-    Ipv6Header, Ipv6ParseError, PacketDiagnostic, PacketRecord, TcpHeader, TcpParseError,
-    TruncatedEthernetHeader, UdpDatagramStatus, UdpHeader, UdpParseError, parse_dns_txt_rdata,
+    ArpParseError, DnsAnswer, DnsHeader, DnsParseError, DnsQuestion, EthernetFrame,
+    EthernetFrameError, EthernetIpv4Arp, Icmpv4Echo, Icmpv4Header, Icmpv4ParseError, Ipv4Header,
+    Ipv4ParseError, Ipv6Header, Ipv6ParseError, PacketDiagnostic, PacketRecord, TcpHeader,
+    TcpParseError, UdpDatagramStatus, UdpHeader, UdpParseError, parse_dns_txt_rdata,
 };
 
 type ParsedDns<'a> = (
@@ -83,7 +83,7 @@ impl Workspace {
 
     pub(super) fn render_ethernet_section(
         &self,
-        result: Result<EthernetHeader, TruncatedEthernetHeader>,
+        result: Result<EthernetFrame, EthernetFrameError>,
         cx: &Context<Self>,
     ) -> impl IntoElement {
         self.render_detail_section(
@@ -92,7 +92,7 @@ impl Workspace {
             "Ethernet",
             cx,
             |this, cx| match result {
-                Ok(header) => div()
+                Ok(EthernetFrame { header, vlan, .. }) => div()
                     .flex()
                     .flex_col()
                     .child(this.highlightable_field(
@@ -112,8 +112,28 @@ impl Workspace {
                         format!("Type/Length: 0x{:04x}", header.type_or_length),
                         12..14,
                         cx,
-                    )),
-                Err(_) => div().child("Ethernet header is incomplete."),
+                    ))
+                    .children(vlan.map(|tag| {
+                        div()
+                            .flex()
+                            .flex_col()
+                            .child(this.highlightable_field(
+                                "ethernet-vlan-id",
+                                format!("VLAN ID: {}", tag.id),
+                                14..16,
+                                cx,
+                            ))
+                            .child(this.highlightable_field(
+                                "ethernet-vlan-inner-type-length",
+                                format!("Inner Type/Length: 0x{:04x}", tag.inner_type_or_length),
+                                16..18,
+                                cx,
+                            ))
+                    })),
+                Err(EthernetFrameError::TruncatedHeader) => {
+                    div().child("Ethernet header is incomplete.")
+                }
+                Err(EthernetFrameError::TruncatedVlanTag) => div().child("VLAN tag is incomplete."),
             },
         )
     }

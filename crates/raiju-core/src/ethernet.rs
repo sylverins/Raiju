@@ -14,6 +14,27 @@ pub struct EthernetFrame {
     pub header: EthernetHeader,
     /// Frame relative range of the captured ethernet payload
     pub payload_range: Range<usize>,
+    pub vlan: Option<VlanTag>,
+}
+
+impl EthernetFrame {
+    pub fn payload_type_or_length(&self) -> u16 {
+        self.vlan
+            .as_ref()
+            .map_or(self.header.type_or_length, |tag| tag.inner_type_or_length)
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct VlanTag {
+    pub id: u16,
+    pub inner_type_or_length: u16,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum EthernetFrameError {
+    TruncatedHeader,
+    TruncatedVlanTag,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -39,11 +60,27 @@ pub fn parse_ethernet_header(bytes: &[u8]) -> Result<EthernetHeader, TruncatedEt
     })
 }
 
-pub fn parse_ethernet_frame(frame: &[u8]) -> Result<EthernetFrame, TruncatedEthernetHeader> {
-    let header = parse_ethernet_header(frame)?;
+pub fn parse_ethernet_frame(frame: &[u8]) -> Result<EthernetFrame, EthernetFrameError> {
+    let header = parse_ethernet_header(frame).map_err(|_| EthernetFrameError::TruncatedHeader)?;
+
+    let (vlan, payload_start) = if header.type_or_length == 0x8100 {
+        let tag = frame
+            .get(ETHERNET_HEADER_LEN..ETHERNET_HEADER_LEN + 4)
+            .ok_or(EthernetFrameError::TruncatedVlanTag)?;
+        let control = u16::from_be_bytes([tag[0], tag[1]]);
+        let vlan = VlanTag {
+            id: control & 0x0fff,
+            inner_type_or_length: u16::from_be_bytes([tag[2], tag[3]]),
+        };
+        (Some(vlan), ETHERNET_HEADER_LEN + 4)
+    } else {
+        (None, ETHERNET_HEADER_LEN)
+    };
+
     Ok(EthernetFrame {
         header,
-        payload_range: ETHERNET_HEADER_LEN..frame.len(),
+        payload_range: payload_start..frame.len(),
+        vlan,
     })
 }
 
@@ -89,7 +126,19 @@ mod tests {
 
         assert_eq!(
             parse_ethernet_frame(&bytes[..13]),
-            Err(TruncatedEthernetHeader)
+            Err(EthernetFrameError::TruncatedHeader)
         )
+    }
+
+    #[test]
+    fn rejects_vlan_tag_without_inner_type() {
+        let mut frame = [0u8; 16];
+        frame[12..14].copy_from_slice(&0x8100u16.to_be_bytes());
+        frame[14..16].copy_from_slice(&10u16.to_be_bytes());
+
+        assert_eq!(
+            parse_ethernet_frame(&frame),
+            Err(EthernetFrameError::TruncatedVlanTag)
+        );
     }
 }
