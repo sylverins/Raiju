@@ -62,7 +62,7 @@ fn main() {
                 cx.new(|cx| Workspace::new(window, cx))
             },
         )
-        .unwrap();
+        .detach_and_log_err(cx);
         cx.activate(true);
     });
 }
