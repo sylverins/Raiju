@@ -11,6 +11,7 @@ actions!(
     [
         FilterBackspace,
         FilterDelete,
+        FilterAcceptSuggestion,
         FilterPaste,
         FilterLeft,
         FilterRight,
@@ -183,6 +184,42 @@ impl FilterInput {
             self.replace_draft_range(selection, "", window, cx);
         }
     }
+
+    fn suggestions(&self, window: &Window) -> Vec<&'static str> {
+        let prefix = self.draft.trim_start();
+        if self.focus_handle.is_focused(window)
+            && self.caret == self.draft.len()
+            && self.selection().is_empty()
+            && !prefix.chars().any(char::is_whitespace)
+        {
+            raiju_core::suggest_filter_names(prefix)
+        } else {
+            Vec::new()
+        }
+    }
+
+    fn accept_suggestion(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let completion = if name.contains('.') {
+            format!("{name} == ")
+        } else {
+            format!("{name} ")
+        };
+        window.focus(&self.focus_handle, cx);
+        self.replace_draft_range(0..self.draft.len(), &completion, window, cx);
+    }
+
+    fn on_accept_suggestion(
+        &mut self,
+        _: &FilterAcceptSuggestion,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(name) = self.suggestions(window).first().copied() {
+            self.accept_suggestion(name, window, cx);
+        } else {
+            cx.propagate();
+        }
+    }
 }
 
 impl Render for FilterInput {
@@ -198,15 +235,7 @@ impl Render for FilterInput {
         let caret = self.caret;
         let selection = self.selection();
         let line_height = window.line_height();
-        let prefix = self.draft.trim_start();
-        let suggestions = if self.focus_handle.is_focused(window)
-            && self.caret == self.draft.len()
-            && !prefix.chars().any(char::is_whitespace)
-        {
-            raiju_core::suggest_filter_names(prefix)
-        } else {
-            Vec::new()
-        };
+        let suggestions = self.suggestions(window);
         let text_line = canvas(
             |_, _, _| {},
             move |bounds, _, window, cx| {
@@ -286,6 +315,7 @@ impl Render for FilterInput {
             .track_focus(&self.focus_handle)
             .on_action(cx.listener(Self::on_backspace))
             .on_action(cx.listener(Self::on_delete))
+            .on_action(cx.listener(Self::on_accept_suggestion))
             .on_action(cx.listener(Self::on_paste))
             .on_action(cx.listener(Self::on_copy))
             .on_action(cx.listener(Self::on_cut))
@@ -394,15 +424,7 @@ impl Render for FilterInput {
                         window.prevent_default();
                     })
                     .on_click(cx.listener(move |this, _, window, cx| {
-                        let completion = if name.contains('.') {
-                            format!("{name} == ")
-                        } else {
-                            format!("{name} ")
-                        };
-
-                        let end = this.draft.len();
-                        window.focus(&this.focus_handle, cx);
-                        this.replace_draft_range(0..end, &completion, window, cx);
+                        this.accept_suggestion(name, window, cx);
                     }))
             }));
 

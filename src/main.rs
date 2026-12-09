@@ -32,6 +32,11 @@ fn main() {
             ),
             KeyBinding::new("delete", filter_input::FilterDelete, Some("FilterInput")),
             KeyBinding::new(
+                "tab",
+                filter_input::FilterAcceptSuggestion,
+                Some("FilterInput"),
+            ),
+            KeyBinding::new(
                 "enter",
                 ApplyDisplayFilter,
                 Some("(Workspace && !FileMenu) > FilterInput"),
