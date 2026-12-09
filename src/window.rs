@@ -1,4 +1,4 @@
-use crate::{collapsible, filter_input, header, welcome, window_frame};
+use crate::{collapsible, filter_input, header, status_bar, welcome, window_frame};
 use gpui::{
     Context, Corners, Decorations, FocusHandle, MouseButton, PathPromptOptions, Pixels, ResizeEdge,
     SharedString, Tiling, Window, actions, deferred, div, prelude::*, px, rgb,
@@ -30,6 +30,7 @@ actions!(
         CloseFileMenu,
         ApplyDisplayFilter,
         ClearDisplayFilter,
+        CancelCaptureLoad,
     ]
 );
 
@@ -233,6 +234,19 @@ impl Workspace {
     ) {
         self.file_menu_open = false;
         cx.notify();
+    }
+
+    fn on_cancel_capture_load(
+        &mut self,
+        _: &CancelCaptureLoad,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(cancel) = &self.load_cancel {
+            cancel.store(true, Ordering::Relaxed);
+            self.status = "Cancelling...".into();
+            cx.notify();
+        }
     }
 
     fn start_loading(&mut self, path: PathBuf, cx: &mut Context<Self>) {
@@ -597,6 +611,7 @@ impl Render for Workspace {
             .on_action(cx.listener(Self::on_open_capture))
             .on_action(cx.listener(Self::on_toggle_file_menu))
             .on_action(cx.listener(Self::on_close_file_menu))
+            .on_action(cx.listener(Self::on_cancel_capture_load))
             .size_full()
             .flex()
             .flex_col()
@@ -814,65 +829,14 @@ impl Render for Workspace {
             .when(self.capture.is_none(), |body| {
                 body.child(welcome::render_welcome())
             })
-            .child(
-                div()
-                    .px_3()
-                    .py_1()
-                    .flex_shrink_0()
-                    .text_sm()
-                    .bg(rgb(crate::theme::BACKGROUND))
-                    .border_color(rgb(crate::theme::BORDER))
-                    .border_t(px(1.0))
-                    .rounded_bl(inner_radii.bottom_left)
-                    .rounded_br(inner_radii.bottom_right)
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        div()
-                            .min_w_0()
-                            .max_w(gpui::relative(0.35))
-                            .truncate()
-                            .child(filename),
-                    )
-                    .children(packet_count_label.map(|label| {
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .flex_shrink_0()
-                            .child(div().w(px(1.0)).h(px(12.0)).bg(rgb(0x505050)))
-                            .child(label)
-                    }))
-                    .children(incomplete_reason.map(|reason| div().child(reason)))
-                    .when(!self.status.is_empty(), |footer| {
-                        footer.child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .text_right()
-                                .child(self.status.clone()),
-                        )
-                    })
-                    .when(self.load_cancel.is_some(), |footer| {
-                        footer.child(
-                            div()
-                                .id("cancel-loading")
-                                .flex_shrink_0()
-                                .px_2()
-                                .py_1()
-                                .bg(rgb(0x303030))
-                                .child("Cancel Loading")
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    if let Some(cancel) = &this.load_cancel {
-                                        cancel.store(true, Ordering::Relaxed);
-                                        this.status = "Cancelling...".into();
-                                        cx.notify();
-                                    }
-                                })),
-                        )
-                    }),
-            )
+            .child(status_bar::render_status_bar(
+                filename,
+                packet_count_label,
+                incomplete_reason,
+                self.status.clone(),
+                self.load_cancel.is_some(),
+                inner_radii,
+            ))
             .when(self.file_menu_open, |root| {
                 root.child(
                     deferred(

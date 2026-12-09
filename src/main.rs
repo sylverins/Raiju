@@ -11,6 +11,7 @@ mod header;
 mod keymap;
 mod menu;
 mod packet_time;
+mod status_bar;
 mod theme;
 mod welcome;
 mod window;
