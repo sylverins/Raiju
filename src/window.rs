@@ -119,7 +119,7 @@ impl Workspace {
     pub(super) fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let focus_handle = cx.focus_handle();
         window.focus(&focus_handle, cx);
-        let filter_input = cx.new(|cx| filter_input::FilterInput::new(cx));
+        let filter_input = cx.new(|cx| filter_input::FilterInput::new(window, cx));
         cx.subscribe(
             &filter_input,
             |this: &mut Workspace, _, _: &filter_input::FilterDraftChanged, cx| {

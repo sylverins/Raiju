@@ -1,10 +1,11 @@
 use gpui::{
     Action, Bounds, ClipboardItem, Context, ElementInputHandler, EntityInputHandler, EventEmitter,
-    FocusHandle, MouseButton, Pixels, Point, Role, ShapedLine, SharedString, TextAlign, TextRun,
-    UTF16Selection, Window, actions, canvas, deferred, div, fill, point, prelude::*, px, relative,
-    rgb, size,
+    FocusHandle, MouseButton, Pixels, Point, Role, ShapedLine, SharedString, Subscription, Task,
+    TextAlign, TextRun, UTF16Selection, Window, actions, canvas, deferred, div, fill, point,
+    prelude::*, px, relative, rgb, size,
 };
 use std::ops::Range;
+use std::time::Duration;
 
 actions!(
     filter_input,
@@ -37,6 +38,9 @@ pub(crate) struct FilterInput {
     selecting_with_mouse: bool,
     suggestion_index: usize,
     suggestions_dismissed: bool,
+    caret_visible: bool,
+    caret_blink_task: Option<Task<()>>,
+    _focus_subscriptions: [Subscription; 2],
 }
 
 pub(crate) struct FilterDraftChanged;
@@ -44,7 +48,18 @@ pub(crate) struct FilterDraftChanged;
 impl EventEmitter<FilterDraftChanged> for FilterInput {}
 
 impl FilterInput {
-    pub(crate) fn new(cx: &mut Context<Self>) -> Self {
+    pub(crate) fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let focus_handle = cx.focus_handle();
+        let on_focus = cx.on_focus(&focus_handle, window, |this, window, cx| {
+            this.restart_caret_blink(window, cx);
+            cx.notify();
+        });
+        let on_blur = cx.on_blur(&focus_handle, window, |this, _, cx| {
+            this.caret_blink_task = None;
+            this.caret_visible = false;
+            cx.notify();
+        });
+
         Self {
             draft: "".into(),
             caret: 0,
@@ -54,7 +69,34 @@ impl FilterInput {
             selecting_with_mouse: false,
             suggestion_index: 0,
             suggestions_dismissed: false,
+            caret_visible: false,
+            caret_blink_task: None,
+            _focus_subscriptions: [on_focus, on_blur],
         }
+    }
+
+    fn restart_caret_blink(&mut self, window: &Window, cx: &mut Context<Self>) {
+        self.caret_blink_task = None;
+        self.caret_visible = self.focus_handle.is_focused(window);
+        if !self.caret_visible {
+            return;
+        }
+
+        let executor = cx.background_executor().clone();
+        self.caret_blink_task = Some(cx.spawn(async move |input, cx| {
+            loop {
+                executor.timer(Duration::from_millis(500)).await;
+                if input
+                    .update(cx, |input, cx| {
+                        input.caret_visible = !input.caret_visible;
+                        cx.notify();
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        }))
     }
 
     pub(crate) fn draft(&self) -> &str {
@@ -85,6 +127,7 @@ impl FilterInput {
         self.suggestions_dismissed = false;
         self.caret = insertion_start + single_line.len();
         self.anchor = self.caret;
+        self.restart_caret_blink(window, cx);
         window.notify_text_input_changed(&self.focus_handle);
         cx.emit(FilterDraftChanged);
         cx.notify();
@@ -111,18 +154,21 @@ impl FilterInput {
     fn extend_selection(&mut self, offset: usize, window: &Window, cx: &mut Context<Self>) {
         if self.caret != offset {
             self.caret = offset;
+            self.restart_caret_blink(window, cx);
             window.notify_text_selection_changed(&self.focus_handle);
             cx.notify();
         }
     }
 
     fn move_caret(&mut self, offset: usize, window: &Window, cx: &mut Context<Self>) {
-        if self.caret != offset || self.anchor != offset {
-            self.caret = offset;
-            self.anchor = offset;
+        let selection_changed = self.caret != offset || self.anchor != offset;
+        self.caret = offset;
+        self.anchor = offset;
+        self.restart_caret_blink(window, cx);
+        if selection_changed {
             window.notify_text_selection_changed(&self.focus_handle);
-            cx.notify();
         }
+        cx.notify();
     }
 
     fn caret_at_x(&self, x: Pixels) -> Option<usize> {
@@ -145,6 +191,7 @@ impl FilterInput {
     fn on_select_all(&mut self, _: &FilterSelectAll, window: &mut Window, cx: &mut Context<Self>) {
         self.anchor = 0;
         self.caret = self.draft.len();
+        self.restart_caret_blink(window, cx);
         window.notify_text_selection_changed(&self.focus_handle);
         cx.notify();
     }
@@ -274,6 +321,7 @@ impl Render for FilterInput {
         let input = cx.entity();
         let focus_handle = self.focus_handle.clone();
         let caret = self.caret;
+        let caret_visible = self.caret_visible;
         let selection = self.selection();
         let line_height = window.line_height();
         let suggestions = self.suggestions(window);
@@ -325,7 +373,7 @@ impl Render for FilterInput {
 
                 let _ = line.paint(origin, line_height, TextAlign::Left, None, window, cx);
 
-                if focused {
+                if focused && caret_visible {
                     window.paint_quad(fill(
                         Bounds::new(
                             point(origin.x + caret_x, origin.y),
@@ -411,10 +459,9 @@ impl Render for FilterInput {
                         cx.listener(|this, event: &gpui::MouseDownEvent, window, cx| {
                             window.focus(&this.focus_handle, cx);
 
-                            if let Some(offset) = this.caret_at_x(event.position.x) {
-                                this.move_caret(offset, window, cx);
-                                this.selecting_with_mouse = true;
-                            }
+                            let offset = this.caret_at_x(event.position.x);
+                            this.move_caret(offset.unwrap_or(this.caret), window, cx);
+                            this.selecting_with_mouse = offset.is_some();
                         }),
                     )
                     .on_mouse_move(
@@ -425,11 +472,7 @@ impl Render for FilterInput {
                                 return;
                             }
                             if let Some(offset) = this.caret_at_x(event.position.x) {
-                                if this.caret != offset {
-                                    this.caret = offset;
-                                    window.notify_text_selection_changed(&this.focus_handle);
-                                    cx.notify();
-                                }
+                                this.extend_selection(offset, window, cx);
                             }
                         }),
                     )
