@@ -24,6 +24,7 @@ pub(crate) struct FilterInput {
     anchor: usize,
     focus_handle: FocusHandle,
     painted_line: Option<(ShapedLine, Pixels)>,
+    selecting_with_mouse: bool,
 }
 
 pub(crate) struct FilterDraftChanged;
@@ -38,6 +39,7 @@ impl FilterInput {
             anchor: 0,
             focus_handle: cx.focus_handle(),
             painted_line: None,
+            selecting_with_mouse: false,
         }
     }
 
@@ -83,6 +85,23 @@ impl FilterInput {
             window.notify_text_selection_changed(&self.focus_handle);
             cx.notify();
         }
+    }
+
+    fn caret_at_x(&self, x: Pixels) -> Option<usize> {
+        if self.draft.is_empty() {
+            return None;
+        }
+        let (line, origin_x) = self.painted_line.as_ref()?;
+        Some(line.closest_index_for_x(x - *origin_x))
+    }
+
+    fn finish_mouse_selection(
+        &mut self,
+        _: &gpui::MouseUpEvent,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) {
+        self.selecting_with_mouse = false;
     }
 
     fn on_select_all(&mut self, _: &FilterSelectAll, window: &mut Window, cx: &mut Context<Self>) {
@@ -244,15 +263,30 @@ impl Render for FilterInput {
                         cx.listener(|this, event: &gpui::MouseDownEvent, window, cx| {
                             window.focus(&this.focus_handle, cx);
 
-                            if this.draft.is_empty() {
-                                return;
-                            }
-                            if let Some((line, origin_x)) = &this.painted_line {
-                                let offset = line.closest_index_for_x(event.position.x - *origin_x);
+                            if let Some(offset) = this.caret_at_x(event.position.x) {
                                 this.move_caret(offset, window, cx);
+                                this.selecting_with_mouse = true;
                             }
                         }),
                     )
+                    .on_mouse_move(
+                        cx.listener(|this, event: &gpui::MouseMoveEvent, window, cx| {
+                            if !this.selecting_with_mouse
+                                || event.pressed_button != Some(MouseButton::Left)
+                            {
+                                return;
+                            }
+                            if let Some(offset) = this.caret_at_x(event.position.x) {
+                                if this.caret != offset {
+                                    this.caret = offset;
+                                    window.notify_text_selection_changed(&this.focus_handle);
+                                    cx.notify();
+                                }
+                            }
+                        }),
+                    )
+                    .on_mouse_up(MouseButton::Left, cx.listener(Self::finish_mouse_selection))
+                    .on_mouse_up_out(MouseButton::Left, cx.listener(Self::finish_mouse_selection))
                     .child(text_line),
             )
             .child(filter_icon_button(
