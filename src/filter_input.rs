@@ -1,7 +1,7 @@
 use gpui::{
     Action, Bounds, Context, ElementInputHandler, EntityInputHandler, EventEmitter, FocusHandle,
-    MouseButton, Pixels, Point, Role, SharedString, TextAlign, TextRun, UTF16Selection, Window,
-    actions, canvas, deferred, div, fill, point, prelude::*, px, relative, rgb, size,
+    MouseButton, Pixels, Point, Role, ShapedLine, SharedString, TextAlign, TextRun, UTF16Selection,
+    Window, actions, canvas, deferred, div, fill, point, prelude::*, px, relative, rgb, size,
 };
 use std::ops::Range;
 
@@ -21,6 +21,7 @@ pub(crate) struct FilterInput {
     draft: String,
     caret: usize,
     focus_handle: FocusHandle,
+    painted_line: Option<(ShapedLine, Pixels)>,
 }
 
 pub(crate) struct FilterDraftChanged;
@@ -33,6 +34,7 @@ impl FilterInput {
             draft: "".into(),
             caret: 0,
             focus_handle: cx.focus_handle(),
+            painted_line: None,
         }
     }
 
@@ -59,6 +61,7 @@ impl FilterInput {
         let single_line = text.replace("\r\n", " ").replace(['\r', '\n'], " ");
         let insertion_start = range.start;
         self.draft.replace_range(range, &single_line);
+        self.painted_line = None;
         self.caret = insertion_start + single_line.len();
         window.notify_text_input_changed(&self.focus_handle);
         cx.emit(FilterDraftChanged);
@@ -113,7 +116,11 @@ impl Render for FilterInput {
             |_, _, _| {},
             move |bounds, _, window, cx| {
                 let focused = focus_handle.is_focused(window);
-                window.handle_input(&focus_handle, ElementInputHandler::new(bounds, input), cx);
+                window.handle_input(
+                    &focus_handle,
+                    ElementInputHandler::new(bounds, input.clone()),
+                    cx,
+                );
 
                 let style = window.text_style();
                 let run = TextRun {
@@ -150,6 +157,7 @@ impl Render for FilterInput {
                         rgb(0xffffff),
                     ));
                 }
+                input.update(cx, |input, _cx| input.painted_line = Some((line, origin.x)));
             },
         )
         .w_full()
@@ -192,13 +200,27 @@ impl Render for FilterInput {
                 this.move_caret(this.draft.len(), window, cx);
             }))
             .focus(|style| style.border_color(rgb(crate::theme::INPUT_FOCUS_BORDER)))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _, window, cx| {
-                    window.focus(&this.focus_handle, cx);
-                }),
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, event: &gpui::MouseDownEvent, window, cx| {
+                            window.focus(&this.focus_handle, cx);
+
+                            if this.draft.is_empty() {
+                                return;
+                            }
+                            if let Some((line, origin_x)) = &this.painted_line {
+                                let offset = line.closest_index_for_x(event.position.x - *origin_x);
+                                this.move_caret(offset, window, cx);
+                            }
+                        }),
+                    )
+                    .child(text_line),
             )
-            .child(div().flex_1().min_w_0().overflow_hidden().child(text_line))
             .child(filter_icon_button(
                 "filter-clear",
                 "×",
