@@ -377,7 +377,7 @@ impl Workspace {
                     },
                 ))
                 .children(dns.map(|(header, question, answers)| {
-                    self.render_dns_section(header, question, answers, cx)
+                    self.render_dns_section(udp_start + 8, header, question, answers, cx)
                 })),
             Err(UdpParseError::Truncated) => div().child("UDP: Incomplete header"),
             Err(UdpParseError::InvalidLength) => div().child("UDP: Invalid length"),
@@ -522,6 +522,7 @@ impl Workspace {
 
     fn render_dns_section(
         &self,
+        dns_start: usize,
         header: DnsHeader,
         question: Option<DnsQuestion>,
         answers: Result<Vec<DnsAnswer<'_>>, DnsParseError>,
@@ -541,19 +542,33 @@ impl Workspace {
                     } else {
                         "DNS Query"
                     })
-                    .child(format!("Transaction ID 0x{:04x}", header.transaction_id))
+                    .child(this.highlightable_field(
+                        "dns-transaction-id",
+                        format!("Transaction ID 0x{:04x}", header.transaction_id),
+                        dns_start..dns_start + 2,
+                        cx,
+                    ))
                     .children(header.is_response().then(|| {
                         let code = header.response_code();
                         let name = match code {
-                            0 => "NOERROR",
-                            1 => "FORMERR",
-                            2 => "SERVFAIL",
-                            3 => "NXDOMAIN",
-                            4 => "NOTIMP",
-                            5 => "REFUSED",
-                            _ => return div().child(format!("Response code: {code}")),
+                            0 => Some("NOERROR"),
+                            1 => Some("FORMERR"),
+                            2 => Some("SERVFAIL"),
+                            3 => Some("NXDOMAIN"),
+                            4 => Some("NOTIMP"),
+                            5 => Some("REFUSED"),
+                            _ => None,
                         };
-                        div().child(format!("Response code: {name} ({code})"))
+                        let label = match name {
+                            Some(name) => format!("Response code: {name} ({code})"),
+                            None => format!("Response code: {code}"),
+                        };
+                        this.highlightable_field(
+                            "dns-response-code",
+                            label,
+                            dns_start + 2..dns_start + 4,
+                            cx,
+                        )
                     }))
                     .children(question.map(|question| {
                         div()
