@@ -31,6 +31,8 @@ actions!(
         ApplyDisplayFilter,
         ClearDisplayFilter,
         CancelCaptureLoad,
+        TogglePacketBytes,
+        TogglePacketDetails,
     ]
 );
 
@@ -46,6 +48,8 @@ pub(super) struct Workspace {
     file_menu_open: bool,
     byte_pane_height: Pixels,
     details_pane_width: Pixels,
+    show_packet_bytes: bool,
+    show_packet_details: bool,
     packet_column_widths: PacketColumnWidths,
     titlebar_move_pending: Rc<Cell<bool>>,
     visible_packet_indices: Option<Vec<usize>>,
@@ -150,6 +154,8 @@ impl Workspace {
                 length: px(96.0),
             },
             details_pane_width: px(260.0),
+            show_packet_bytes: true,
+            show_packet_details: true,
             titlebar_move_pending: Rc::new(Cell::new(false)),
             visible_packet_indices: None,
             filter_error: None,
@@ -612,6 +618,14 @@ impl Render for Workspace {
             .on_action(cx.listener(Self::on_toggle_file_menu))
             .on_action(cx.listener(Self::on_close_file_menu))
             .on_action(cx.listener(Self::on_cancel_capture_load))
+            .on_action(cx.listener(|this, _: &TogglePacketBytes, _, cx| {
+                this.show_packet_bytes = !this.show_packet_bytes;
+                cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &TogglePacketDetails, _, cx| {
+                this.show_packet_details = !this.show_packet_details;
+                cx.notify();
+            }))
             .size_full()
             .flex()
             .flex_col()
@@ -761,7 +775,7 @@ impl Render for Workspace {
                             .child(message.clone())
                     }))
                     .children(self.render_packet_table(packet_count, window.rem_size(), cx))
-                    .when(has_selection, |left| {
+                    .when(has_selection && self.show_packet_bytes, |left| {
                         left.child(byte_divider).child(
                             div()
                                 .id("capture-bottom-pane")
@@ -799,7 +813,7 @@ impl Render for Workspace {
                             },
                         ))
                         .child(left)
-                        .when(has_selection, |panes| {
+                        .when(has_selection && self.show_packet_details, |panes| {
                             panes
                                 .child(
                                     div()
@@ -835,6 +849,13 @@ impl Render for Workspace {
                 incomplete_reason,
                 self.status.clone(),
                 self.load_cancel.is_some(),
+                self.capture
+                    .as_ref()
+                    .map(|_| status_bar::PacketPaneControls {
+                        has_selection,
+                        bytes_visible: self.show_packet_bytes,
+                        details_visible: self.show_packet_details,
+                    }),
                 inner_radii,
             ))
             .when(self.file_menu_open, |root| {

@@ -1,6 +1,13 @@
-use gpui::{Corners, Pixels, SharedString, div, prelude::*, px, rgb};
+use crate::window::{CancelCaptureLoad, TogglePacketBytes, TogglePacketDetails};
+use gpui::{
+    Action, Context, Corners, Pixels, Role, SharedString, Window, div, prelude::*, px, rgb,
+};
 
-use crate::window::CancelCaptureLoad;
+pub(crate) struct PacketPaneControls {
+    pub has_selection: bool,
+    pub bytes_visible: bool,
+    pub details_visible: bool,
+}
 
 pub(crate) fn render_status_bar(
     filename: String,
@@ -8,6 +15,7 @@ pub(crate) fn render_status_bar(
     incomplete_reason: Option<String>,
     status: SharedString,
     can_cancel_loading: bool,
+    pane_controls: Option<PacketPaneControls>,
     inner_radii: Corners<Pixels>,
 ) -> impl IntoElement {
     div()
@@ -40,6 +48,9 @@ pub(crate) fn render_status_bar(
                 .child(label)
         }))
         .children(incomplete_reason.map(|reason| div().child(reason)))
+        .when(status.is_empty() && pane_controls.is_some(), |bar| {
+            bar.child(div().flex_1())
+        })
         .when(!status.is_empty(), |footer| {
             footer.child(div().flex_1().min_w_0().text_right().child(status))
         })
@@ -57,4 +68,96 @@ pub(crate) fn render_status_bar(
                     }),
             )
         })
+        .children(pane_controls.map(|panes| {
+            div()
+                .flex()
+                .items_center()
+                .gap_1()
+                .flex_shrink_0()
+                .child(pane_button(
+                    "toggle-packet-bytes",
+                    include_bytes!("../assets/icons/layout-bottombar.svg"),
+                    if panes.bytes_visible {
+                        "Hide Packet Bytes"
+                    } else {
+                        "Show Packet Bytes"
+                    },
+                    panes.bytes_visible,
+                    panes.has_selection,
+                    TogglePacketBytes,
+                ))
+                .child(pane_button(
+                    "toggle-packet-details",
+                    include_bytes!("../assets/icons/layout-sidebar-right.svg"),
+                    if panes.details_visible {
+                        "Hide Packet Details"
+                    } else {
+                        "Show Packet Details"
+                    },
+                    panes.details_visible,
+                    panes.has_selection,
+                    TogglePacketDetails,
+                ))
+        }))
+}
+
+fn pane_button(
+    id: &'static str,
+    icon: &'static [u8],
+    label: &'static str,
+    active: bool,
+    enabled: bool,
+    action: impl Action,
+) -> impl IntoElement {
+    let label = if enabled {
+        label
+    } else {
+        "Select a packet first"
+    };
+
+    div()
+        .id(id)
+        .role(Role::Button)
+        .aria_label(label)
+        .flex()
+        .items_center()
+        .justify_center()
+        .w(px(26.0))
+        .h(px(26.0))
+        .rounded_md()
+        .when(active && enabled, |button| {
+            button.bg(rgb(crate::theme::SELECTION_BACKGROUND))
+        })
+        .when(!enabled, |button| button.opacity(0.45))
+        .child(
+            gpui::svg()
+                .data(icon)
+                .w(px(16.0))
+                .h(px(16.0))
+                .text_color(rgb(crate::theme::TEXT)),
+        )
+        .tooltip(move |_, cx| cx.new(|_| PaneTooltip(label)).into())
+        .when(enabled, |button| {
+            button
+                .cursor_pointer()
+                .hover(|style| style.bg(rgb(crate::theme::BUTTON_HOVER)))
+                .on_click(move |_, window, cx| {
+                    window.dispatch_action(action.boxed_clone(), cx);
+                })
+        })
+}
+
+struct PaneTooltip(&'static str);
+
+impl Render for PaneTooltip {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .px_2()
+            .py_1()
+            .rounded_md()
+            .bg(rgb(crate::theme::BUTTON_HOVER))
+            .text_color(rgb(crate::theme::TEXT))
+            .text_sm()
+            .child(self.0)
+    }
 }
