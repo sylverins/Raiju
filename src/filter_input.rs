@@ -12,6 +12,8 @@ actions!(
         FilterBackspace,
         FilterDelete,
         FilterAcceptSuggestion,
+        FilterPreviousSuggestion,
+        FilterNextSuggestion,
         FilterPaste,
         FilterLeft,
         FilterRight,
@@ -32,6 +34,7 @@ pub(crate) struct FilterInput {
     focus_handle: FocusHandle,
     painted_line: Option<(ShapedLine, Pixels)>,
     selecting_with_mouse: bool,
+    suggestion_index: usize,
 }
 
 pub(crate) struct FilterDraftChanged;
@@ -47,6 +50,7 @@ impl FilterInput {
             focus_handle: cx.focus_handle(),
             painted_line: None,
             selecting_with_mouse: false,
+            suggestion_index: 0,
         }
     }
 
@@ -74,6 +78,7 @@ impl FilterInput {
         let insertion_start = range.start;
         self.draft.replace_range(range, &single_line);
         self.painted_line = None;
+        self.suggestion_index = 0;
         self.caret = insertion_start + single_line.len();
         self.anchor = self.caret;
         window.notify_text_input_changed(&self.focus_handle);
@@ -208,13 +213,28 @@ impl FilterInput {
         self.replace_draft_range(0..self.draft.len(), &completion, window, cx);
     }
 
+    fn move_suggestion(&mut self, forward: bool, window: &Window, cx: &mut Context<Self>) {
+        let count = self.suggestions(window).len();
+        if count == 0 {
+            cx.propagate();
+            return;
+        }
+
+        self.suggestion_index = if forward {
+            (self.suggestion_index + 1) % count
+        } else {
+            (self.suggestion_index + count - 1) % count
+        };
+        cx.notify();
+    }
+
     fn on_accept_suggestion(
         &mut self,
         _: &FilterAcceptSuggestion,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(name) = self.suggestions(window).first().copied() {
+        if let Some(name) = self.suggestions(window).get(self.suggestion_index).copied() {
             self.accept_suggestion(name, window, cx);
         } else {
             cx.propagate();
@@ -316,6 +336,14 @@ impl Render for FilterInput {
             .on_action(cx.listener(Self::on_backspace))
             .on_action(cx.listener(Self::on_delete))
             .on_action(cx.listener(Self::on_accept_suggestion))
+            .on_action(
+                cx.listener(|this, _: &FilterPreviousSuggestion, window, cx| {
+                    this.move_suggestion(false, window, cx);
+                }),
+            )
+            .on_action(cx.listener(|this, _: &FilterNextSuggestion, window, cx| {
+                this.move_suggestion(true, window, cx);
+            }))
             .on_action(cx.listener(Self::on_paste))
             .on_action(cx.listener(Self::on_copy))
             .on_action(cx.listener(Self::on_cut))
@@ -410,10 +438,13 @@ impl Render for FilterInput {
             .border_1()
             .border_color(rgb(crate::theme::BORDER))
             .bg(rgb(crate::theme::MENU_BACKGROUND))
-            .children(suggestions.into_iter().map(|name| {
+            .children(suggestions.into_iter().enumerate().map(|(index, name)| {
                 div()
                     .id(name)
                     .cursor_pointer()
+                    .when(index == self.suggestion_index, |row| {
+                        row.bg(rgb(crate::theme::SELECTION_BACKGROUND))
+                    })
                     .hover(|style| style.bg(rgb(crate::theme::BUTTON_HOVER)))
                     .px_2()
                     .py_0p5()

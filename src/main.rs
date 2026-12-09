@@ -37,6 +37,16 @@ fn main() {
                 Some("FilterInput"),
             ),
             KeyBinding::new(
+                "up",
+                filter_input::FilterPreviousSuggestion,
+                Some("FilterInput"),
+            ),
+            KeyBinding::new(
+                "down",
+                filter_input::FilterNextSuggestion,
+                Some("FilterInput"),
+            ),
+            KeyBinding::new(
                 "enter",
                 ApplyDisplayFilter,
                 Some("(Workspace && !FileMenu) > FilterInput"),
