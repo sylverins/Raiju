@@ -36,6 +36,8 @@ fn main() {
                 Some("(Workspace && !FileMenu) > FilterInput"),
             ),
             KeyBinding::new("ctrl-v", filter_input::FilterPaste, Some("FilterInput")),
+            KeyBinding::new("ctrl-c", filter_input::FilterCopy, Some("FilterInput")),
+            KeyBinding::new("ctrl-x", filter_input::FilterCut, Some("FilterInput")),
             KeyBinding::new("ctrl-a", filter_input::FilterSelectAll, Some("FilterInput")),
             KeyBinding::new("left", filter_input::FilterLeft, Some("FilterInput")),
             KeyBinding::new("right", filter_input::FilterRight, Some("FilterInput")),

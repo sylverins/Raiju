@@ -1,7 +1,8 @@
 use gpui::{
-    Action, Bounds, Context, ElementInputHandler, EntityInputHandler, EventEmitter, FocusHandle,
-    MouseButton, Pixels, Point, Role, ShapedLine, SharedString, TextAlign, TextRun, UTF16Selection,
-    Window, actions, canvas, deferred, div, fill, point, prelude::*, px, relative, rgb, size,
+    Action, Bounds, ClipboardItem, Context, ElementInputHandler, EntityInputHandler, EventEmitter,
+    FocusHandle, MouseButton, Pixels, Point, Role, ShapedLine, SharedString, TextAlign, TextRun,
+    UTF16Selection, Window, actions, canvas, deferred, div, fill, point, prelude::*, px, relative,
+    rgb, size,
 };
 use std::ops::Range;
 
@@ -14,7 +15,9 @@ actions!(
         FilterRight,
         FilterHome,
         FilterEnd,
-        FilterSelectAll
+        FilterSelectAll,
+        FilterCopy,
+        FilterCut,
     ]
 );
 
@@ -128,6 +131,23 @@ impl FilterInput {
             self.replace_draft_range(self.selection(), &text, window, cx);
         }
     }
+
+    fn on_copy(&mut self, _: &FilterCopy, _: &mut Window, cx: &mut Context<Self>) {
+        let selection = self.selection();
+        if !selection.is_empty() {
+            cx.write_to_clipboard(ClipboardItem::new_string(self.draft[selection].to_owned()));
+        }
+    }
+
+    fn on_cut(&mut self, _: &FilterCut, window: &mut Window, cx: &mut Context<Self>) {
+        let selection = self.selection();
+        if !selection.is_empty() {
+            cx.write_to_clipboard(ClipboardItem::new_string(
+                self.draft[selection.clone()].to_owned(),
+            ));
+            self.replace_draft_range(selection, "", window, cx);
+        }
+    }
 }
 
 impl Render for FilterInput {
@@ -231,6 +251,8 @@ impl Render for FilterInput {
             .track_focus(&self.focus_handle)
             .on_action(cx.listener(Self::on_backspace))
             .on_action(cx.listener(Self::on_paste))
+            .on_action(cx.listener(Self::on_copy))
+            .on_action(cx.listener(Self::on_cut))
             .on_action(cx.listener(Self::on_select_all))
             .on_action(cx.listener(|this, _: &FilterLeft, window, cx| {
                 let previous = this.draft[..this.caret]
