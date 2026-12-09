@@ -346,7 +346,7 @@ impl Workspace {
                 return;
             }
             Err(error) => {
-                self.filter_error = Some(format!("Invalid display filter: {error:?}"));
+                self.filter_error = Some(error.to_string());
                 cx.notify();
                 return;
             }

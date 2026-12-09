@@ -19,6 +19,18 @@ pub enum FilterParseError {
     ExpectedPort,
 }
 
+impl std::fmt::Display for FilterParseError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::ExpectedProtocol => "Enter a supported protocol or field, such as udp or ip.dst.",
+            Self::ExpectedAnd => "Use one condition per filter chip.",
+            Self::ExpectedEquals => "Use == between the field and value, e.g. udp.dstport == 2000.",
+            Self::ExpectedIpv4Address => "Enter an IPv4 address, such as 192.0.2.10.",
+            Self::ExpectedPort => "Enter a port number from 0 to 65535.",
+        })
+    }
+}
+
 #[derive(Clone, Copy)]
 pub enum EndpointField {
     Source,
