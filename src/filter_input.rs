@@ -10,6 +10,7 @@ actions!(
     filter_input,
     [
         FilterBackspace,
+        FilterDelete,
         FilterPaste,
         FilterLeft,
         FilterRight,
@@ -150,6 +151,16 @@ impl FilterInput {
         }
     }
 
+    fn on_delete(&mut self, _: &FilterDelete, window: &mut Window, cx: &mut Context<Self>) {
+        let selection = self.selection();
+        let range = if selection.is_empty() {
+            self.caret..self.next_caret_offset()
+        } else {
+            selection
+        };
+        self.replace_draft_range(range, "", window, cx);
+    }
+
     fn on_paste(&mut self, _: &FilterPaste, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
             self.replace_draft_range(self.selection(), &text, window, cx);
@@ -274,6 +285,7 @@ impl Render for FilterInput {
             .key_context("FilterInput")
             .track_focus(&self.focus_handle)
             .on_action(cx.listener(Self::on_backspace))
+            .on_action(cx.listener(Self::on_delete))
             .on_action(cx.listener(Self::on_paste))
             .on_action(cx.listener(Self::on_copy))
             .on_action(cx.listener(Self::on_cut))

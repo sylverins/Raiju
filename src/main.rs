@@ -30,6 +30,7 @@ fn main() {
                 filter_input::FilterBackspace,
                 Some("FilterInput"),
             ),
+            KeyBinding::new("delete", filter_input::FilterDelete, Some("FilterInput")),
             KeyBinding::new(
                 "enter",
                 ApplyDisplayFilter,
