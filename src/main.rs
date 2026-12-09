@@ -37,6 +37,11 @@ fn main() {
                 Some("FilterInput"),
             ),
             KeyBinding::new(
+                "escape",
+                filter_input::FilterDismissSuggestions,
+                Some("(Workspace && !FileMenu) > FilterInput"),
+            ),
+            KeyBinding::new(
                 "up",
                 filter_input::FilterPreviousSuggestion,
                 Some("FilterInput"),

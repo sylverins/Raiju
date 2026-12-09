@@ -12,6 +12,7 @@ actions!(
         FilterBackspace,
         FilterDelete,
         FilterAcceptSuggestion,
+        FilterDismissSuggestions,
         FilterPreviousSuggestion,
         FilterNextSuggestion,
         FilterPaste,
@@ -35,6 +36,7 @@ pub(crate) struct FilterInput {
     painted_line: Option<(ShapedLine, Pixels)>,
     selecting_with_mouse: bool,
     suggestion_index: usize,
+    suggestions_dismissed: bool,
 }
 
 pub(crate) struct FilterDraftChanged;
@@ -51,6 +53,7 @@ impl FilterInput {
             painted_line: None,
             selecting_with_mouse: false,
             suggestion_index: 0,
+            suggestions_dismissed: false,
         }
     }
 
@@ -79,6 +82,7 @@ impl FilterInput {
         self.draft.replace_range(range, &single_line);
         self.painted_line = None;
         self.suggestion_index = 0;
+        self.suggestions_dismissed = false;
         self.caret = insertion_start + single_line.len();
         self.anchor = self.caret;
         window.notify_text_input_changed(&self.focus_handle);
@@ -191,6 +195,9 @@ impl FilterInput {
     }
 
     fn suggestions(&self, window: &Window) -> Vec<&'static str> {
+        if self.suggestions_dismissed {
+            return Vec::new();
+        }
         let prefix = self.draft.trim_start();
         if self.focus_handle.is_focused(window)
             && self.caret == self.draft.len()
@@ -211,6 +218,20 @@ impl FilterInput {
         };
         window.focus(&self.focus_handle, cx);
         self.replace_draft_range(0..self.draft.len(), &completion, window, cx);
+    }
+
+    fn on_dismiss_suggestions(
+        &mut self,
+        _: &FilterDismissSuggestions,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.suggestions(window).is_empty() {
+            cx.propagate();
+            return;
+        }
+        self.suggestions_dismissed = true;
+        cx.notify();
     }
 
     fn move_suggestion(&mut self, forward: bool, window: &Window, cx: &mut Context<Self>) {
@@ -336,6 +357,7 @@ impl Render for FilterInput {
             .on_action(cx.listener(Self::on_backspace))
             .on_action(cx.listener(Self::on_delete))
             .on_action(cx.listener(Self::on_accept_suggestion))
+            .on_action(cx.listener(Self::on_dismiss_suggestions))
             .on_action(
                 cx.listener(|this, _: &FilterPreviousSuggestion, window, cx| {
                     this.move_suggestion(false, window, cx);
