@@ -41,6 +41,16 @@ fn main() {
             KeyBinding::new("ctrl-a", filter_input::FilterSelectAll, Some("FilterInput")),
             KeyBinding::new("left", filter_input::FilterLeft, Some("FilterInput")),
             KeyBinding::new("right", filter_input::FilterRight, Some("FilterInput")),
+            KeyBinding::new(
+                "shift-left",
+                filter_input::FilterSelectLeft,
+                Some("FilterInput"),
+            ),
+            KeyBinding::new(
+                "shift-right",
+                filter_input::FilterSelectRight,
+                Some("FilterInput"),
+            ),
             KeyBinding::new("home", filter_input::FilterHome, Some("FilterInput")),
             KeyBinding::new("end", filter_input::FilterEnd, Some("FilterInput")),
         ]);

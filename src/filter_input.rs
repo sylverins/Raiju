@@ -13,6 +13,8 @@ actions!(
         FilterPaste,
         FilterLeft,
         FilterRight,
+        FilterSelectLeft,
+        FilterSelectRight,
         FilterHome,
         FilterEnd,
         FilterSelectAll,
@@ -79,6 +81,28 @@ impl FilterInput {
 
     fn selection(&self) -> Range<usize> {
         self.anchor.min(self.caret)..self.anchor.max(self.caret)
+    }
+
+    fn previous_caret_offset(&self) -> usize {
+        self.draft[..self.caret]
+            .char_indices()
+            .next_back()
+            .map_or(0, |(offset, _)| offset)
+    }
+
+    fn next_caret_offset(&self) -> usize {
+        self.draft[self.caret..]
+            .chars()
+            .next()
+            .map_or(self.caret, |ch| self.caret + ch.len_utf8())
+    }
+
+    fn extend_selection(&mut self, offset: usize, window: &Window, cx: &mut Context<Self>) {
+        if self.caret != offset {
+            self.caret = offset;
+            window.notify_text_selection_changed(&self.focus_handle);
+            cx.notify();
+        }
     }
 
     fn move_caret(&mut self, offset: usize, window: &Window, cx: &mut Context<Self>) {
@@ -255,18 +279,28 @@ impl Render for FilterInput {
             .on_action(cx.listener(Self::on_cut))
             .on_action(cx.listener(Self::on_select_all))
             .on_action(cx.listener(|this, _: &FilterLeft, window, cx| {
-                let previous = this.draft[..this.caret]
-                    .char_indices()
-                    .next_back()
-                    .map_or(0, |(offset, _)| offset);
-                this.move_caret(previous, window, cx);
+                let selection = this.selection();
+                let offset = if selection.is_empty() {
+                    this.previous_caret_offset()
+                } else {
+                    selection.start
+                };
+                this.move_caret(offset, window, cx);
             }))
             .on_action(cx.listener(|this, _: &FilterRight, window, cx| {
-                let next = this.draft[this.caret..]
-                    .chars()
-                    .next()
-                    .map_or(this.caret, |ch| this.caret + ch.len_utf8());
-                this.move_caret(next, window, cx);
+                let selection = this.selection();
+                let offset = if selection.is_empty() {
+                    this.next_caret_offset()
+                } else {
+                    selection.end
+                };
+                this.move_caret(offset, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &FilterSelectLeft, window, cx| {
+                this.extend_selection(this.previous_caret_offset(), window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &FilterSelectRight, window, cx| {
+                this.extend_selection(this.next_caret_offset(), window, cx);
             }))
             .on_action(cx.listener(|this, _: &FilterHome, window, cx| {
                 this.move_caret(0, window, cx);
