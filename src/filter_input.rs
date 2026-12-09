@@ -13,13 +13,15 @@ actions!(
         FilterLeft,
         FilterRight,
         FilterHome,
-        FilterEnd
+        FilterEnd,
+        FilterSelectAll
     ]
 );
 
 pub(crate) struct FilterInput {
     draft: String,
     caret: usize,
+    anchor: usize,
     focus_handle: FocusHandle,
     painted_line: Option<(ShapedLine, Pixels)>,
 }
@@ -33,6 +35,7 @@ impl FilterInput {
         Self {
             draft: "".into(),
             caret: 0,
+            anchor: 0,
             focus_handle: cx.focus_handle(),
             painted_line: None,
         }
@@ -63,20 +66,38 @@ impl FilterInput {
         self.draft.replace_range(range, &single_line);
         self.painted_line = None;
         self.caret = insertion_start + single_line.len();
+        self.anchor = self.caret;
         window.notify_text_input_changed(&self.focus_handle);
         cx.emit(FilterDraftChanged);
         cx.notify();
     }
 
+    fn selection(&self) -> Range<usize> {
+        self.anchor.min(self.caret)..self.anchor.max(self.caret)
+    }
+
     fn move_caret(&mut self, offset: usize, window: &Window, cx: &mut Context<Self>) {
-        if self.caret != offset {
+        if self.caret != offset || self.anchor != offset {
             self.caret = offset;
+            self.anchor = offset;
             window.notify_text_selection_changed(&self.focus_handle);
             cx.notify();
         }
     }
 
+    fn on_select_all(&mut self, _: &FilterSelectAll, window: &mut Window, cx: &mut Context<Self>) {
+        self.anchor = 0;
+        self.caret = self.draft.len();
+        window.notify_text_selection_changed(&self.focus_handle);
+        cx.notify();
+    }
+
     fn on_backspace(&mut self, _: &FilterBackspace, window: &mut Window, cx: &mut Context<Self>) {
+        let selection = self.selection();
+        if !selection.is_empty() {
+            self.replace_draft_range(selection, "", window, cx);
+            return;
+        }
         let caret = self.caret;
         if let Some((start, _)) = self.draft[..caret].char_indices().next_back() {
             self.replace_draft_range(start..caret, "", window, cx);
@@ -85,8 +106,7 @@ impl FilterInput {
 
     fn on_paste(&mut self, _: &FilterPaste, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
-            let caret = self.caret;
-            self.replace_draft_range(caret..caret, &text, window, cx);
+            self.replace_draft_range(self.selection(), &text, window, cx);
         }
     }
 }
@@ -102,6 +122,7 @@ impl Render for FilterInput {
         let input = cx.entity();
         let focus_handle = self.focus_handle.clone();
         let caret = self.caret;
+        let selection = self.selection();
         let line_height = window.line_height();
         let prefix = self.draft.trim_start();
         let suggestions = if self.focus_handle.is_focused(window)
@@ -146,6 +167,18 @@ impl Render for FilterInput {
                 let scroll_x = (caret_x - right_edge).max(px(0.0));
                 let origin = point(bounds.left() - scroll_x, bounds.top());
 
+                if focused && !selection.is_empty() {
+                    let start = line.x_for_index(selection.start);
+                    let end = line.x_for_index(selection.end);
+                    window.paint_quad(fill(
+                        Bounds::new(
+                            point(origin.x + start.min(end), origin.y),
+                            size((end - start).abs(), line_height),
+                        ),
+                        rgb(crate::theme::SELECTION_BACKGROUND),
+                    ));
+                }
+
                 let _ = line.paint(origin, line_height, TextAlign::Left, None, window, cx);
 
                 if focused {
@@ -179,6 +212,7 @@ impl Render for FilterInput {
             .track_focus(&self.focus_handle)
             .on_action(cx.listener(Self::on_backspace))
             .on_action(cx.listener(Self::on_paste))
+            .on_action(cx.listener(Self::on_select_all))
             .on_action(cx.listener(|this, _: &FilterLeft, window, cx| {
                 let previous = this.draft[..this.caret]
                     .char_indices()
@@ -303,10 +337,12 @@ impl EntityInputHandler for FilterInput {
         _window: &mut Window,
         _cx: &mut Context<Self>,
     ) -> Option<UTF16Selection> {
-        let offset = self.draft[..self.caret].encode_utf16().count();
+        let selection = self.selection();
+        let start = self.draft[..selection.start].encode_utf16().count();
+        let end = self.draft[..selection.end].encode_utf16().count();
         Some(UTF16Selection {
-            range: offset..offset,
-            reversed: false,
+            range: start..end,
+            reversed: self.caret < self.anchor,
         })
     }
 
@@ -355,8 +391,7 @@ impl EntityInputHandler for FilterInput {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let caret = self.caret;
-        self.replace_draft_range(caret..caret, text, window, cx);
+        self.replace_draft_range(self.selection(), text, window, cx);
     }
 }
 
