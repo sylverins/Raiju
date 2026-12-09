@@ -25,6 +25,10 @@ impl DnsHeader {
     pub fn is_response(&self) -> bool {
         self.flags & 0x8000 != 0
     }
+
+    pub fn response_code(&self) -> u16 {
+        self.flags & 0x000f
+    }
 }
 
 pub fn parse_dns_header(bytes: &[u8]) -> Result<DnsHeader, DnsParseError> {
@@ -253,6 +257,13 @@ mod tests {
         assert!(response.is_response());
         assert_eq!(query.answer_count, 0);
         assert_eq!(response.answer_count, 1);
+
+        assert_eq!(response.response_code(), 0);
+
+        let mut nxdomai_bytes = response_bytes;
+        nxdomai_bytes[3] = 0x83;
+        let nxdomain = parse_dns_header(&nxdomai_bytes).expect("NXDOMAIN header should parse");
+        assert_eq!(nxdomain.response_code(), 3);
     }
 
     #[test]

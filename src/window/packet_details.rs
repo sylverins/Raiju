@@ -542,6 +542,19 @@ impl Workspace {
                         "DNS Query"
                     })
                     .child(format!("Transaction ID 0x{:04x}", header.transaction_id))
+                    .children(header.is_response().then(|| {
+                        let code = header.response_code();
+                        let name = match code {
+                            0 => "NOERROR",
+                            1 => "FORMERR",
+                            2 => "SERVFAIL",
+                            3 => "NXDOMAIN",
+                            4 => "NOTIMP",
+                            5 => "REFUSED",
+                            _ => return div().child(format!("Response code: {code}")),
+                        };
+                        div().child(format!("Response code: {name} ({code})"))
+                    }))
                     .children(question.map(|question| {
                         div()
                             .flex()
