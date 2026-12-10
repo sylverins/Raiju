@@ -261,9 +261,13 @@ fn next_pcapng_record<R: Read>(
                 let record = normalize_pcapng_packet(&packet);
                 return Ok(Some(record));
             }
-            Some(Ok((Block::NameResolution(_) | Block::InterfaceStatistics(_), _))) => {
-                continue;
-            }
+            Some(Ok((
+                Block::NameResolution(_)
+                | Block::InterfaceStatistics(_)
+                | Block::CustomCopiable(_)
+                | Block::CustomNonCopiable(_),
+                _,
+            ))) => continue,
             Some(Ok(_)) => return Err(CaptureError::UnsupportedPcapNgBlock),
         }
     }
@@ -719,6 +723,65 @@ mod tests {
             result,
             Err(CaptureError::Header(HeaderError::UnsupportedLinkType))
         ));
+    }
+
+    #[test]
+    fn loads_pcapng_packet_after_custom_blocks() {
+        use pcap_file::DataLink;
+        use pcap_file::pcapng::blocks::custom::CustomBlock;
+        use pcap_file::pcapng::blocks::interface_description::InterfaceDescriptionBlock;
+        use pcap_file::pcapng::{Block, PcapNgWriter};
+        use std::{borrow::Cow, time::Duration};
+
+        let mut writer = PcapNgWriter::new(Vec::new()).expect("write section header");
+        let interface = InterfaceDescriptionBlock::new(DataLink::ETHERNET, 65_535);
+        writer
+            .write_block(&Block::InterfaceDescription(interface))
+            .expect("write Ethernet interface");
+
+        for block in [
+            Block::CustomCopiable(CustomBlock {
+                pen: 32_473,
+                payload: Cow::Borrowed(b"copy"),
+            }),
+            Block::CustomNonCopiable(CustomBlock {
+                pen: 32_473,
+                payload: Cow::Borrowed(b"skip"),
+            }),
+        ] {
+            writer.write_block(&block).expect("write Custom block");
+        }
+
+        let frame = [0; 60];
+        let packet = EnhancedPacketBlock {
+            interface_id: 0,
+            timestamp: Duration::from_secs(12),
+            original_len: 60,
+            data: Cow::Borrowed(&frame),
+            options: Vec::new(),
+        };
+        writer
+            .write_block(&Block::EnhancedPacket(packet))
+            .expect("write enhanced packet");
+
+        let fixture = writer.into_inner();
+        let capture = load_capture(
+            fixture.as_slice(),
+            LoadLimits {
+                max_packets: 2,
+                max_captured_bytes: 128,
+            },
+            || false,
+        )
+        .expect("open Ethernet PCAPNG");
+
+        assert!(
+            matches!(capture.stop, LoadStop::Complete),
+            "{:?}",
+            capture.stop
+        );
+        assert_eq!(capture.records.len(), 1);
+        assert_eq!(capture.records[0].bytes.as_slice(), &frame);
     }
 
     #[test]
