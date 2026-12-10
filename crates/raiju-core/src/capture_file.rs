@@ -23,6 +23,7 @@ pub enum HeaderError {
     UnsupportedLinkType,
     ExpectedPcapNgInterface,
     UnsupportedPcapNgTimestampSettings,
+    MixedPcapNgTimestampPrecision,
 }
 
 #[derive(Debug)]
@@ -92,13 +93,13 @@ pub fn load_capture<R: Read>(
         CaptureFormat::PcapNg => {
             let mut reader = open_pcapng(replay)?;
             let metadata = read_pcapng_ethernet_interface(&mut reader)?;
-
+            let timestamp_precision = metadata.timestamp_precision;
             if is_cancelled() {
                 return Err(CaptureError::Cancelled);
             }
 
             return Ok(collect_capture(metadata, limits, is_cancelled, || {
-                next_pcapng_record(&mut reader)
+                next_pcapng_record(&mut reader, timestamp_precision)
             }));
         }
     };
@@ -250,6 +251,7 @@ fn open_pcap<R: Read>(input: R) -> Result<(PcapReader<R>, CaptureMetadata), Capt
 
 fn next_pcapng_record<R: Read>(
     reader: &mut PcapNgReader<R>,
+    timestamp_precision: TimestampPrecision,
 ) -> Result<Option<PacketRecord>, CaptureError> {
     use pcap_file::pcapng::Block;
 
@@ -260,6 +262,14 @@ fn next_pcapng_record<R: Read>(
             Some(Ok((Block::EnhancedPacket(packet), _))) => {
                 let record = normalize_pcapng_packet(&packet);
                 return Ok(Some(record));
+            }
+            Some(Ok((Block::SectionHeader(_), _))) => {
+                let metadata = read_pcapng_ethernet_interface(reader)?;
+                if metadata.timestamp_precision != timestamp_precision {
+                    return Err(CaptureError::Header(
+                        HeaderError::MixedPcapNgTimestampPrecision,
+                    ));
+                }
             }
             Some(Ok((
                 Block::NameResolution(_)
@@ -331,11 +341,16 @@ mod tests {
     use super::open_pcap;
 
     use pcap_file::pcap::PcapReadError;
+    use pcap_file::pcapng::blocks::custom::CustomBlock;
     use pcap_file::pcapng::blocks::enhanced_packet::EnhancedPacketBlock;
+    use pcap_file::pcapng::blocks::interface_description::InterfaceDescriptionBlock;
     use pcap_file::pcapng::blocks::interface_description::{
         InterfaceDescriptionOption, InterfaceTsResolution,
     };
+    use pcap_file::pcapng::{Block, PcapNgWriter};
+    use pcap_file::{DataLink, Endianness};
     use std::io::Cursor;
+    use std::{borrow::Cow, time::Duration};
 
     fn ethernet_microseconds_header() -> Vec<u8> {
         vec![
@@ -726,13 +741,56 @@ mod tests {
     }
 
     #[test]
-    fn loads_pcapng_packet_after_custom_blocks() {
-        use pcap_file::DataLink;
-        use pcap_file::pcapng::blocks::custom::CustomBlock;
-        use pcap_file::pcapng::blocks::interface_description::InterfaceDescriptionBlock;
-        use pcap_file::pcapng::{Block, PcapNgWriter};
-        use std::{borrow::Cow, time::Duration};
+    fn loads_pcapng_packets_across_sections() {
+        let sections = [
+            (Endianness::Little, 0x11, Duration::new(12, 125_000_000)),
+            (Endianness::Big, 0x22, Duration::new(13, 450_000_000)),
+        ];
+        let mut fixture = Vec::new();
+        for (endianness, marker, timestamp) in sections {
+            let mut writer = PcapNgWriter::with_endianness(&mut fixture, endianness)
+                .expect("write section header");
+            let interface = InterfaceDescriptionBlock::new(DataLink::ETHERNET, 65_535);
+            writer
+                .write_block(&Block::InterfaceDescription(interface))
+                .expect("write Ethernet interface");
+            let frame = [marker; 60];
+            writer
+                .write_block(&Block::EnhancedPacket(EnhancedPacketBlock {
+                    interface_id: 0,
+                    timestamp,
+                    original_len: 60,
+                    data: Cow::Borrowed(&frame),
+                    options: Vec::new(),
+                }))
+                .expect("write enhanced packet");
+        }
 
+        let capture = load_capture(
+            fixture.as_slice(),
+            LoadLimits {
+                max_packets: 2,
+                max_captured_bytes: 120,
+            },
+            || false,
+        )
+        .expect("open Ethernet PCAPNG");
+
+        assert!(
+            matches!(capture.stop, LoadStop::Complete),
+            "{:?}",
+            capture.stop
+        );
+        assert_eq!(capture.records.len(), sections.len());
+        for (record, (_, marker, timestamp)) in capture.records.iter().zip(sections) {
+            assert_eq!(record.bytes.as_slice(), &[marker; 60]);
+            assert_eq!(record.timestamp.seconds, timestamp.as_secs());
+            assert_eq!(record.timestamp.nanoseconds, timestamp.subsec_nanos());
+        }
+    }
+
+    #[test]
+    fn loads_pcapng_packet_after_custom_blocks() {
         let mut writer = PcapNgWriter::new(Vec::new()).expect("write section header");
         let interface = InterfaceDescriptionBlock::new(DataLink::ETHERNET, 65_535);
         writer
