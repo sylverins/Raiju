@@ -111,6 +111,7 @@ pub struct DnsAnswer<'a> {
     pub record_type: u16,
     pub class: u16,
     pub ttl: u32,
+    pub fixed_fields_range: std::ops::Range<usize>,
     pub rdata: &'a [u8],
     pub name_data: Result<Option<DnsNameData>, DnsParseError>,
 }
@@ -169,6 +170,7 @@ fn parse_dns_answer_at(
             record_type,
             class,
             ttl,
+            fixed_fields_range: fields_start..rdata_start,
             rdata,
             name_data,
         },
@@ -489,6 +491,8 @@ mod tests {
         assert_eq!(first.rdata, b"\x05hello");
         assert_eq!(answers[1].record_type, 1);
         assert_eq!(answers[1].rdata, &[192, 0, 2, 1]);
+        assert_eq!(first.fixed_fields_range, 31..41);
+        assert_eq!(answers[1].fixed_fields_range, 49..59);
 
         message.pop();
         assert_eq!(

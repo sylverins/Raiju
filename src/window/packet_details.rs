@@ -631,7 +631,7 @@ impl Workspace {
                     })
                     .children(match answers {
                         Ok(answers) if !answers.is_empty() => {
-                            Some(this.render_dns_answers(answers, cx))
+                            Some(this.render_dns_answers(dns_start, answers, cx))
                         }
                         Ok(_) => None,
                         Err(_) => Some(div().child("DNS answers could not be decoded")),
@@ -642,6 +642,7 @@ impl Workspace {
 
     fn render_dns_answers(
         &self,
+        dns_start: usize,
         answers: Vec<raiju_core::DnsAnswer<'_>>,
         cx: &Context<Self>,
     ) -> gpui::Div {
@@ -666,7 +667,9 @@ impl Workspace {
                             ("dns-answer", index),
                             &title,
                             cx,
-                            move |_, _| render_dns_answer_body(&answer),
+                            move |this, cx| {
+                                render_dns_answer_body(this, dns_start, index, &answer, cx)
+                            },
                         ))
                     }))
             },
@@ -674,13 +677,37 @@ impl Workspace {
     }
 }
 
-fn render_dns_answer_body(answer: &DnsAnswer<'_>) -> Div {
+fn render_dns_answer_body(
+    workspace: &Workspace,
+    dns_start: usize,
+    index: usize,
+    answer: &DnsAnswer<'_>,
+    cx: &Context<Workspace>,
+) -> Div {
+    let fields_start = dns_start + answer.fixed_fields_range.start;
+    let rdata_start = dns_start + answer.fixed_fields_range.end;
+
     div()
         .flex()
         .flex_col()
-        .child(format!("Type: {}", format_dns_type(answer.record_type)))
-        .child(format!("Class: {}", format_dns_class(answer.class)))
-        .child(format!("TTL: {} s", answer.ttl))
+        .child(workspace.highlightable_field(
+            ("dns-answer-type", index),
+            format!("Type: {}", format_dns_type(answer.record_type)),
+            fields_start..fields_start + 2,
+            cx,
+        ))
+        .child(workspace.highlightable_field(
+            ("dns-answer-class", index),
+            format!("Class: {}", format_dns_class(answer.class)),
+            fields_start + 2..fields_start + 4,
+            cx,
+        ))
+        .child(workspace.highlightable_field(
+            ("dns-answer-ttl", index),
+            format!("TTL: {} s", answer.ttl),
+            fields_start + 4..fields_start + 8,
+            cx,
+        ))
         .when(answer.record_type == 16, |view| {
             match parse_dns_txt_rdata(answer.rdata) {
                 Ok(strings) => view.children(
@@ -716,7 +743,12 @@ fn render_dns_answer_body(answer: &DnsAnswer<'_>) -> Div {
             Err(_) => Some(div().child("Target name could not be decoded")),
         })
         .children(match answer.ip_address() {
-            Ok(Some(address)) => Some(div().child(format!("Address: {address}"))),
+            Ok(Some(address)) => Some(div().child(workspace.highlightable_field(
+                ("dns-answer-address", index),
+                format!("Address: {address}"),
+                rdata_start..rdata_start + answer.rdata.len(),
+                cx,
+            ))),
             Ok(None) => None,
             Err(_) => Some(div().child("Address data has the wrong length")),
         })
