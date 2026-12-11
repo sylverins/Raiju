@@ -711,12 +711,20 @@ fn render_dns_answer_body(
         ))
         .when(answer.record_type == 16, |view| {
             match parse_dns_txt_rdata(answer.rdata) {
-                Ok(strings) => view.children(
-                    strings
-                        .into_iter()
-                        .enumerate()
-                        .map(|(index, text)| format!("TXT {}: {}", index + 1, text.escape_ascii())),
-                ),
+                Ok(strings) => {
+                    let mut start = rdata_start;
+                    view.children(strings.into_iter().enumerate().map(|(string_index, text)| {
+                        let end = start + 1 + text.len();
+                        let field = workspace.highlightable_field(
+                            ("dns-answer-txt", start),
+                            format!("TXT {}: {}", string_index + 1, text.escape_ascii()),
+                            start..end,
+                            cx,
+                        );
+                        start = end;
+                        field
+                    }))
+                }
                 Err(_) => view.child("TXT data could not be decoded"),
             }
         })
