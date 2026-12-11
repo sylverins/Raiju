@@ -60,6 +60,7 @@ pub struct DnsQuestion {
     pub labels: Vec<Vec<u8>>,
     pub qtype: u16,
     pub qclass: u16,
+    pub byte_range: std::ops::Range<usize>,
 }
 
 pub fn parse_dns_questions(bytes: &[u8]) -> Result<Vec<DnsQuestion>, DnsParseError> {
@@ -89,6 +90,7 @@ fn parse_dns_question_at(
             labels,
             qtype: u16::from_be_bytes([fields[0], fields[1]]),
             qclass: u16::from_be_bytes([fields[2], fields[3]]),
+            byte_range: start..end,
         },
         end,
     ))
@@ -350,6 +352,8 @@ mod tests {
             parse_dns_answers(&message).unwrap()[0].rdata,
             &[192, 0, 2, 1]
         );
+        assert_eq!(questions[0].byte_range, 12..29);
+        assert_eq!(questions[1].byte_range, 29..39);
 
         message.truncate(questions_end - 1);
         assert_eq!(

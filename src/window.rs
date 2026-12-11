@@ -3,8 +3,8 @@ use crate::{
     status_bar, welcome, window_frame,
 };
 use gpui::{
-    Context, Corners, Decorations, FocusHandle, MouseButton, PathPromptOptions, Pixels, ResizeEdge,
-    SharedString, Tiling, Window, actions, deferred, div, prelude::*, px, rgb,
+    Context, Corners, Decorations, ElementId, FocusHandle, MouseButton, PathPromptOptions, Pixels,
+    ResizeEdge, SharedString, Tiling, Window, actions, deferred, div, prelude::*, px, rgb,
 };
 use raiju_core::{
     CaptureError, EthernetPayload, FilterPredicate, Ipv4Transport, LoadLimits, LoadStop,
@@ -337,7 +337,7 @@ impl Workspace {
 
     fn highlightable_field(
         &self,
-        id: &'static str,
+        id: impl Into<ElementId>,
         label: String,
         range: std::ops::Range<usize>,
         cx: &Context<Self>,

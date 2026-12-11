@@ -607,14 +607,21 @@ impl Workspace {
                             "details-dns-questions",
                             &title,
                             cx,
-                            |_, _| match questions {
+                            |this, cx| match questions {
                                 Ok(questions) => div().flex().flex_col().children(
-                                    questions.into_iter().map(|question| {
-                                        format!(
+                                    questions.into_iter().enumerate().map(|(index, question)| {
+                                        let label = format!(
                                             "{} — {}, {}",
                                             format_dns_name(&question.labels),
                                             format_dns_type(question.qtype),
                                             format_dns_class(question.qclass),
+                                        );
+                                        let range = question.byte_range;
+                                        this.highlightable_field(
+                                            ("dns-question", index),
+                                            label,
+                                            dns_start + range.start..dns_start + range.end,
+                                            cx,
                                         )
                                     }),
                                 ),
