@@ -25,7 +25,6 @@ pub enum HeaderError {
     UnsupportedLinkType,
     ExpectedPcapNgInterface,
     UnsupportedPcapNgTimestampSettings,
-    MixedPcapNgTimestampPrecision,
 }
 
 #[derive(Debug)]
@@ -95,17 +94,16 @@ pub fn load_capture<R: Read>(
         CaptureFormat::PcapNg => {
             let mut reader = open_pcapng(replay)?;
             let metadata = read_pcapng_ethernet_interface(&mut reader)?;
-            let timestamp_precision = metadata.timestamp_precision;
             if is_cancelled() {
                 return Err(CaptureError::Cancelled);
             }
 
-            return Ok(collect_capture(
-                metadata,
-                limits,
-                is_cancelled,
-                |is_cancelled| next_pcapng_record(&mut reader, timestamp_precision, is_cancelled),
-            ));
+            let mut display_precision = metadata.timestamp_precision;
+            let mut capture = collect_capture(metadata, limits, is_cancelled, |is_cancelled| {
+                next_pcapng_record(&mut reader, &mut display_precision, is_cancelled)
+            });
+            capture.metadata.timestamp_precision = display_precision;
+            return Ok(capture);
         }
     };
 
@@ -265,7 +263,7 @@ fn open_pcap<R: Read>(input: R) -> Result<(PcapReader<R>, CaptureMetadata), Capt
 
 fn next_pcapng_record<R: Read>(
     reader: &mut PcapNgReader<R>,
-    timestamp_precision: TimestampPrecision,
+    display_precision: &mut TimestampPrecision,
     is_cancelled: &mut impl FnMut() -> bool,
 ) -> Result<Option<PacketRecord>, CaptureError> {
     use pcap_file::pcapng::Block;
@@ -297,10 +295,8 @@ fn next_pcapng_record<R: Read>(
             Some(Ok(_)) => return Err(CaptureError::UnsupportedPcapNgBlock),
         };
 
-        if metadata.timestamp_precision != timestamp_precision {
-            return Err(CaptureError::Header(
-                HeaderError::MixedPcapNgTimestampPrecision,
-            ));
+        if metadata.timestamp_precision == TimestampPrecision::Nanoseconds {
+            *display_precision = TimestampPrecision::Nanoseconds;
         }
     }
 }
@@ -883,6 +879,63 @@ mod tests {
         assert_eq!(capture.records.len(), packets.len());
         for (record, (_, marker, timestamp)) in capture.records.iter().zip(packets) {
             assert_eq!(record.bytes.as_slice(), &[marker; 60]);
+            assert_eq!(record.timestamp.seconds, timestamp.as_secs());
+            assert_eq!(record.timestamp.nanoseconds, timestamp.subsec_nanos());
+        }
+    }
+
+    #[test]
+    fn loads_pcapng_interfaces_with_mixed_timestamp_precision() {
+        let mut writer = PcapNgWriter::new(Vec::new()).expect("write section header");
+        let precise_timestamp = Duration::new(2, 123_456_789);
+        let packets = [
+            (0, InterfaceTsResolution::MICRO, Duration::from_secs(1)),
+            (1, InterfaceTsResolution::NANO, precise_timestamp),
+            (2, InterfaceTsResolution::MICRO, Duration::from_secs(3)),
+        ];
+
+        let frame = [0x11; 60];
+        for (interface_id, resolution, timestamp) in packets {
+            let mut interface = InterfaceDescriptionBlock::new(DataLink::ETHERNET, 65_535);
+            interface
+                .options
+                .push(InterfaceDescriptionOption::IfTsResol(resolution));
+            writer
+                .write_block(&Block::InterfaceDescription(interface))
+                .expect("write Ethernet interface");
+            writer
+                .write_block(&Block::EnhancedPacket(EnhancedPacketBlock {
+                    interface_id,
+                    timestamp,
+                    original_len: 60,
+                    data: Cow::Borrowed(&frame),
+                    options: Vec::new(),
+                }))
+                .expect("write enhanced packet");
+        }
+
+        let fixture = writer.into_inner();
+        let capture = load_capture(
+            fixture.as_slice(),
+            LoadLimits {
+                max_packets: packets.len(),
+                max_captured_bytes: packets.len() * frame.len(),
+            },
+            || false,
+        )
+        .expect("open Ethernet PCAPNG");
+
+        assert!(
+            matches!(capture.stop, LoadStop::Complete),
+            "{:?}",
+            capture.stop
+        );
+        assert_eq!(capture.records.len(), packets.len());
+        assert!(matches!(
+            capture.metadata.timestamp_precision,
+            TimestampPrecision::Nanoseconds
+        ));
+        for (record, (_, _, timestamp)) in capture.records.iter().zip(packets) {
             assert_eq!(record.timestamp.seconds, timestamp.as_secs());
             assert_eq!(record.timestamp.nanoseconds, timestamp.subsec_nanos());
         }
