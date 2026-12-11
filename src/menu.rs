@@ -3,7 +3,7 @@ use crate::{
     theme,
     window::{OpenCapture, SetTimeDisplayPrecision, ToggleHeaderMenu},
 };
-use gpui::{Action, Anchor, Div, Pixels, Stateful, anchored, deferred, div, prelude::*, px, rgb};
+use gpui::{Action, Anchor, Div, Stateful, anchored, deferred, div, prelude::*, px, rgb};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum HeaderMenu {
@@ -12,17 +12,24 @@ pub(crate) enum HeaderMenu {
     TimeDisplayFormat,
 }
 
-fn menu_surface(id: &'static str, width: Pixels) -> Stateful<Div> {
+fn menu_surface(id: &'static str) -> Stateful<Div> {
     div()
         .id(id)
         .occlude()
-        .w(width)
+        .min_w(px(202.0))
         .p_1()
+        .text_sm()
+        .line_height(gpui::relative(1.618))
+        .whitespace_nowrap()
         .rounded_lg()
         .shadow_lg()
         .border_1()
         .border_color(rgb(theme::BORDER))
         .bg(rgb(theme::MENU_BACKGROUND))
+}
+
+fn menu_row(id: &'static str) -> Stateful<Div> {
+    div().id(id).flex().items_center().px_1p5().rounded_sm()
 }
 
 pub(crate) fn render_menu_trigger(
@@ -35,11 +42,13 @@ pub(crate) fn render_menu_trigger(
     div()
         .id(id)
         .relative()
+        .flex()
+        .items_center()
+        .h(gpui::rems(1.375))
         .px_1()
-        .py_0p5()
-        .rounded_md()
+        .rounded_sm()
         .hover(|style| style.bg(rgb(theme::BUTTON_HOVER)))
-        .child(label)
+        .child(div().text_xs().child(label))
         .when(open, |trigger| trigger.bg(rgb(theme::BUTTON_HOVER)))
         .on_click(move |_, window, cx| {
             cx.stop_propagation();
@@ -64,16 +73,11 @@ pub(crate) fn render_view_menu(
     time_format_open: bool,
     precision: TimeDisplayPrecision,
 ) -> impl IntoElement {
-    menu_surface("view-menu", px(220.0)).child(
-        div()
-            .id("time-display-format-trigger")
+    menu_surface("view-menu").child(
+        menu_row("time-display-format-trigger")
             .relative()
-            .flex()
-            .items_center()
             .justify_between()
-            .px_2()
-            .py_1()
-            .rounded_md()
+            .gap_4()
             .hover(|style| style.bg(rgb(theme::BUTTON_HOVER)))
             .child("Time Display Format")
             .child("›")
@@ -103,7 +107,7 @@ pub(crate) fn render_view_menu(
 fn render_time_display_menu(active: TimeDisplayPrecision) -> impl IntoElement {
     use TimeDisplayPrecision::{Automatic, Microseconds, Nanoseconds};
 
-    menu_surface("time-display-format-menu", px(248.0))
+    menu_surface("time-display-format-menu")
         .child(
             div()
                 .px_2()
@@ -121,14 +125,8 @@ fn render_time_display_menu(active: TimeDisplayPrecision) -> impl IntoElement {
             .into_iter()
             .map(|(id, label, precision)| {
                 let checkmark = if active == precision { "✓" } else { "" };
-                div()
-                    .id(id)
-                    .flex()
-                    .items_center()
+                menu_row(id)
                     .gap_1()
-                    .px_2()
-                    .py_1()
-                    .rounded_md()
                     .hover(|style| style.bg(rgb(theme::BUTTON_HOVER)))
                     .child(div().w(px(16.0)).child(checkmark))
                     .child(label)
@@ -142,15 +140,10 @@ fn render_time_display_menu(active: TimeDisplayPrecision) -> impl IntoElement {
 }
 
 pub(crate) fn render_file_menu(is_opening: bool) -> impl IntoElement {
-    menu_surface("file-menu", px(200.0)).child(
-        div()
-            .id("file-menu-open-capture")
-            .flex()
-            .items_center()
+    menu_surface("file-menu").child(
+        menu_row("file-menu-open-capture")
             .justify_between()
-            .px_2()
-            .py_1()
-            .rounded_md()
+            .gap_4()
             .opacity(if is_opening { 0.5 } else { 1.0 })
             .when(!is_opening, |control| {
                 control.hover(|style| style.bg(rgb(theme::BUTTON_HOVER)))
