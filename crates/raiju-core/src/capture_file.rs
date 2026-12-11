@@ -10,7 +10,9 @@ use pcap_file::pcap::{
     PcapHeader, PcapPacket, PcapReadError, PcapReader, PcapTsResolution, PcapValidationError,
 };
 use pcap_file::pcapng::blocks::enhanced_packet::EnhancedPacketBlock;
-use pcap_file::pcapng::blocks::interface_description::InterfaceTsResolution;
+use pcap_file::pcapng::blocks::interface_description::{
+    InterfaceDescriptionBlock, InterfaceTsResolution,
+};
 use pcap_file::pcapng::{PcapNgReadError, PcapNgReader};
 use std::sync::Arc;
 
@@ -215,6 +217,12 @@ fn read_pcapng_ethernet_interface<R: Read>(
         }
     };
 
+    pcapng_interface_metadata(&interface)
+}
+
+fn pcapng_interface_metadata(
+    interface: &InterfaceDescriptionBlock<'_>,
+) -> Result<CaptureMetadata, CaptureError> {
     if interface.linktype != DataLink::ETHERNET {
         return Err(CaptureError::Header(HeaderError::UnsupportedLinkType));
     }
@@ -256,20 +264,16 @@ fn next_pcapng_record<R: Read>(
     use pcap_file::pcapng::Block;
 
     loop {
-        match reader.next_block() {
+        let metadata = match reader.next_block() {
             None => return Ok(None),
             Some(Err(error)) => return Err(CaptureError::PcapNgReader(error)),
             Some(Ok((Block::EnhancedPacket(packet), _))) => {
                 let record = normalize_pcapng_packet(&packet);
                 return Ok(Some(record));
             }
-            Some(Ok((Block::SectionHeader(_), _))) => {
-                let metadata = read_pcapng_ethernet_interface(reader)?;
-                if metadata.timestamp_precision != timestamp_precision {
-                    return Err(CaptureError::Header(
-                        HeaderError::MixedPcapNgTimestampPrecision,
-                    ));
-                }
+            Some(Ok((Block::SectionHeader(_), _))) => read_pcapng_ethernet_interface(reader)?,
+            Some(Ok((Block::InterfaceDescription(interface), _))) => {
+                pcapng_interface_metadata(&interface)?
             }
             Some(Ok((
                 Block::NameResolution(_)
@@ -279,6 +283,12 @@ fn next_pcapng_record<R: Read>(
                 _,
             ))) => continue,
             Some(Ok(_)) => return Err(CaptureError::UnsupportedPcapNgBlock),
+        };
+
+        if metadata.timestamp_precision != timestamp_precision {
+            return Err(CaptureError::Header(
+                HeaderError::MixedPcapNgTimestampPrecision,
+            ));
         }
     }
 }
@@ -738,6 +748,57 @@ mod tests {
             result,
             Err(CaptureError::Header(HeaderError::UnsupportedLinkType))
         ));
+    }
+
+    #[test]
+    fn loads_pcapng_packets_from_multiple_interfaces() {
+        let mut writer = PcapNgWriter::new(Vec::new()).expect("write section header");
+        for _ in 0..2 {
+            let interface = InterfaceDescriptionBlock::new(DataLink::ETHERNET, 65_535);
+            writer
+                .write_block(&Block::InterfaceDescription(interface))
+                .expect("write Ethernet interface");
+        }
+
+        let packets = [
+            (0, 0x11, Duration::new(12, 125_000_000)),
+            (1, 0x22, Duration::new(13, 450_000_000)),
+        ];
+        for (interface_id, marker, timestamp) in packets {
+            let frame = [marker; 60];
+            writer
+                .write_block(&Block::EnhancedPacket(EnhancedPacketBlock {
+                    interface_id,
+                    timestamp,
+                    original_len: 60,
+                    data: Cow::Borrowed(&frame),
+                    options: Vec::new(),
+                }))
+                .expect("write enhanced packet");
+        }
+
+        let fixture = writer.into_inner();
+        let capture = load_capture(
+            fixture.as_slice(),
+            LoadLimits {
+                max_packets: 2,
+                max_captured_bytes: 120,
+            },
+            || false,
+        )
+        .expect("open Ethernet PCAPNG");
+
+        assert!(
+            matches!(capture.stop, LoadStop::Complete),
+            "{:?}",
+            capture.stop
+        );
+        assert_eq!(capture.records.len(), packets.len());
+        for (record, (_, marker, timestamp)) in capture.records.iter().zip(packets) {
+            assert_eq!(record.bytes.as_slice(), &[marker; 60]);
+            assert_eq!(record.timestamp.seconds, timestamp.as_secs());
+            assert_eq!(record.timestamp.nanoseconds, timestamp.subsec_nanos());
+        }
     }
 
     #[test]
