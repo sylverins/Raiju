@@ -641,6 +641,11 @@ fn render_dns_answer_body(answer: &DnsAnswer<'_>) -> Div {
             };
             view.child(text)
         })
+        .children(match &answer.target_name {
+            Ok(Some(labels)) => Some(div().child(format!("Target: {}", format_dns_name(labels)))),
+            Ok(None) => None,
+            Err(_) => Some(div().child("Target name could not be decoded")),
+        })
         .children(match answer.ip_address() {
             Ok(Some(address)) => Some(div().child(format!("Address: {address}"))),
             Ok(None) => None,

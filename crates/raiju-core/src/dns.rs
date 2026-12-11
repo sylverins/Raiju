@@ -19,6 +19,7 @@ pub enum DnsParseError {
     TruncatedAnswer,
     InvalidTxtData,
     InvalidAddressLength,
+    InvalidNameData,
 }
 
 impl DnsHeader {
@@ -86,6 +87,7 @@ pub struct DnsAnswer<'a> {
     pub class: u16,
     pub ttl: u32,
     pub rdata: &'a [u8],
+    pub target_name: Result<Option<Vec<Vec<u8>>>, DnsParseError>,
 }
 
 impl DnsAnswer<'_> {
@@ -127,6 +129,10 @@ fn parse_dns_answer_at(
     let rdata = bytes
         .get(rdata_start..next_offset)
         .ok_or(DnsParseError::TruncatedAnswer)?;
+    let target_name = match record_type {
+        5 | 12 => parse_dns_name_rdata(&bytes[..next_offset], rdata_start).map(Some),
+        _ => Ok(None),
+    };
 
     Ok((
         DnsAnswer {
@@ -135,9 +141,23 @@ fn parse_dns_answer_at(
             class,
             ttl,
             rdata,
+            target_name,
         },
         next_offset,
     ))
+}
+
+fn parse_dns_name_rdata(
+    message_through_rdata: &[u8],
+    rdata_start: usize,
+) -> Result<Vec<Vec<u8>>, DnsParseError> {
+    let (labels, end) = parse_dns_name(message_through_rdata, rdata_start)
+        .map_err(|_| DnsParseError::InvalidNameData)?;
+    if end != message_through_rdata.len() {
+        return Err(DnsParseError::InvalidNameData);
+    }
+
+    Ok(labels)
 }
 
 pub fn parse_dns_answers(bytes: &[u8]) -> Result<Vec<DnsAnswer<'_>>, DnsParseError> {
@@ -322,6 +342,37 @@ mod tests {
             parse_dns_txt_rdata(truncated),
             Err(DnsParseError::InvalidTxtData)
         );
+    }
+
+    #[test]
+    fn reads_compressed_cname_and_ptr_targets() {
+        let mut message = vec![0x10, 0x32, 0x81, 0x80, 0, 1, 0, 2, 0, 0, 0, 0];
+        message.extend_from_slice(b"\x07example\x03com\x00\x00\x01\x00\x01");
+        for record_type in [5, 12] {
+            message.extend_from_slice(&[0xc0, 0x0c, 0, record_type, 0, 1, 0, 0, 0, 60, 0, 6]);
+            message.extend_from_slice(b"\x03www\xc0\x0c");
+        }
+
+        let answers = parse_dns_answers(&message).expect("decode both answers");
+        assert_eq!(answers.len(), 2);
+
+        let expected = [b"www".to_vec(), b"example".to_vec(), b"com".to_vec()];
+        for answer in &answers {
+            let target = answer.target_name.as_ref().expect("decode target");
+            assert_eq!(target.as_deref(), Some(expected.as_slice()));
+        }
+    }
+
+    #[test]
+    fn cname_target_cannot_read_the_next_answer() {
+        let mut message = vec![0x10, 0x32, 0x81, 0x80, 0, 0, 0, 2, 0, 0, 0, 0];
+        message.extend_from_slice(&[0, 0, 5, 0, 1, 0, 0, 0, 60, 0, 4]);
+        message.extend_from_slice(b"\x03www"); // Missing name terminator.
+        message.extend_from_slice(&[0, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4, 192, 0, 2, 1]);
+
+        let answers = parse_dns_answers(&message).expect("read both answer records");
+        assert_eq!(answers[0].target_name, Err(DnsParseError::InvalidNameData));
+        assert_eq!(answers[1].rdata, &[192, 0, 2, 1]);
     }
 
     #[test]
