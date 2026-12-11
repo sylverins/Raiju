@@ -347,6 +347,8 @@ impl Workspace {
         div()
             .id(id)
             .cursor_pointer()
+            .rounded_sm()
+            .px_1()
             .when(is_selected, |field| {
                 field.bg(rgb(crate::theme::SELECTION_BACKGROUND))
             })
