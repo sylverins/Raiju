@@ -2,14 +2,18 @@ use gpui::{App, KeyBinding};
 
 use crate::{
     filter_input,
-    window::{ApplyDisplayFilter, CloseFileMenu, OpenCapture, ToggleFileMenu},
+    window::{ApplyDisplayFilter, CloseHeaderMenu, OpenCapture, ToggleHeaderMenu},
 };
 
 pub(crate) fn bind_defaults(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("ctrl-o", OpenCapture, Some("Workspace")),
-        KeyBinding::new("alt-f", ToggleFileMenu, Some("Workspace")),
-        KeyBinding::new("escape", CloseFileMenu, Some("Workspace && FileMenu")),
+        KeyBinding::new(
+            "alt-f",
+            ToggleHeaderMenu(crate::menu::HeaderMenu::File),
+            Some("Workspace"),
+        ),
+        KeyBinding::new("escape", CloseHeaderMenu, Some("Workspace && MenuOpen")),
         KeyBinding::new("enter", OpenCapture, Some("Workspace && FileMenu")),
         KeyBinding::new(
             "backspace",
@@ -25,7 +29,7 @@ pub(crate) fn bind_defaults(cx: &mut App) {
         KeyBinding::new(
             "escape",
             filter_input::FilterDismissSuggestions,
-            Some("(Workspace && !FileMenu) > FilterInput"),
+            Some("(Workspace && !MenuOpen) > FilterInput"),
         ),
         KeyBinding::new(
             "up",
@@ -40,7 +44,7 @@ pub(crate) fn bind_defaults(cx: &mut App) {
         KeyBinding::new(
             "enter",
             ApplyDisplayFilter,
-            Some("(Workspace && !FileMenu) > FilterInput"),
+            Some("(Workspace && !MenuOpen) > FilterInput"),
         ),
         KeyBinding::new("ctrl-v", filter_input::FilterPaste, Some("FilterInput")),
         KeyBinding::new("ctrl-c", filter_input::FilterCopy, Some("FilterInput")),

@@ -126,7 +126,9 @@ impl Workspace {
                 let Some(first_record) = capture.records.first() else {
                     return items;
                 };
-
+                let precision = this
+                    .time_display_precision
+                    .resolve(capture.metadata.timestamp_precision);
                 for row_index in range {
                     let packet_index = match &this.visible_packet_indices {
                         Some(indices) => {
@@ -143,7 +145,7 @@ impl Workspace {
                     let time = packet_time::format_relative_time(
                         &record.timestamp,
                         &first_record.timestamp,
-                        &capture.metadata.timestamp_precision,
+                        &precision,
                     );
                     let facts = capture
                         .packet_facts

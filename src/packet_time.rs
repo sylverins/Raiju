@@ -1,5 +1,23 @@
 use raiju_core::{PacketTimestamp, TimestampPrecision};
 
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum TimeDisplayPrecision {
+    #[default]
+    Automatic,
+    Microseconds,
+    Nanoseconds,
+}
+
+impl TimeDisplayPrecision {
+    pub(crate) fn resolve(self, capture_precision: TimestampPrecision) -> TimestampPrecision {
+        match self {
+            Self::Automatic => capture_precision,
+            Self::Microseconds => TimestampPrecision::Microseconds,
+            Self::Nanoseconds => TimestampPrecision::Nanoseconds,
+        }
+    }
+}
+
 pub(crate) fn format_relative_time(
     timestamp: &PacketTimestamp,
     origin: &PacketTimestamp,

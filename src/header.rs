@@ -1,12 +1,12 @@
+use crate::packet_time::TimeDisplayPrecision;
+use crate::{menu::HeaderMenu, window::ToggleHeaderMenu};
+use gpui::{Corners, MouseButton, Pixels, div, prelude::*, px, rgb};
 use std::{cell::Cell, rc::Rc};
-
-use gpui::{Anchor, Corners, MouseButton, Pixels, anchored, deferred, div, prelude::*, px, rgb};
-
-use crate::window::ToggleFileMenu;
 
 pub(crate) fn render_header(
     is_opening: bool,
-    file_menu_open: bool,
+    header_menu: Option<HeaderMenu>,
+    time_display_precision: TimeDisplayPrecision,
     is_maximized: bool,
     inner_radii: Corners<Pixels>,
     rem_size: Pixels,
@@ -31,35 +31,26 @@ pub(crate) fn render_header(
         .border_color(rgb(crate::theme::BORDER))
         .rounded_tl(inner_radii.top_left)
         .rounded_tr(inner_radii.top_right)
-        .child(
-            div()
-                .id("file-menu-trigger")
-                .relative()
-                .px_1()
-                .py_0p5()
-                .rounded_md()
-                .hover(|style| style.bg(rgb(crate::theme::BUTTON_HOVER)))
-                .child("File")
-                .when(file_menu_open, |control| {
-                    control.bg(rgb(crate::theme::BUTTON_HOVER))
-                })
-                .on_click(|_, window, cx| {
-                    window.dispatch_action(Box::new(ToggleFileMenu), cx);
-                })
-                .when(file_menu_open, |trigger| {
-                    trigger.child(
-                        div().absolute().left_0().top(gpui::relative(1.0)).child(
-                            deferred(
-                                anchored()
-                                    .anchor(Anchor::TopLeft)
-                                    .snap_to_window_with_margin(px(8.0))
-                                    .child(crate::menu::render_file_menu(is_opening)),
-                            )
-                            .priority(2),
-                        ),
-                    )
-                }),
-        )
+        .child(crate::menu::render_menu_trigger(
+            "file-menu-trigger",
+            "File",
+            header_menu == Some(HeaderMenu::File),
+            ToggleHeaderMenu(HeaderMenu::File),
+            crate::menu::render_file_menu(is_opening),
+        ))
+        .child(crate::menu::render_menu_trigger(
+            "view-menu-trigger",
+            "View",
+            matches!(
+                header_menu,
+                Some(HeaderMenu::View | HeaderMenu::TimeDisplayFormat)
+            ),
+            ToggleHeaderMenu(HeaderMenu::View),
+            crate::menu::render_view_menu(
+                header_menu == Some(HeaderMenu::TimeDisplayFormat),
+                time_display_precision,
+            ),
+        ))
         .when(has_client_decorations, |header| {
             header
                 .child(

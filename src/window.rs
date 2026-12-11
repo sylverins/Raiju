@@ -1,4 +1,7 @@
-use crate::{collapsible, filter_input, header, status_bar, welcome, window_frame};
+use crate::{
+    collapsible, filter_input, header, menu::HeaderMenu, packet_time::TimeDisplayPrecision,
+    status_bar, welcome, window_frame,
+};
 use gpui::{
     Context, Corners, Decorations, FocusHandle, MouseButton, PathPromptOptions, Pixels, ResizeEdge,
     SharedString, Tiling, Window, actions, deferred, div, prelude::*, px, rgb,
@@ -26,8 +29,7 @@ actions!(
     raiju,
     [
         OpenCapture,
-        ToggleFileMenu,
-        CloseFileMenu,
+        CloseHeaderMenu,
         ApplyDisplayFilter,
         ClearDisplayFilter,
         CancelCaptureLoad,
@@ -35,6 +37,14 @@ actions!(
         TogglePacketDetails,
     ]
 );
+
+#[derive(Clone, PartialEq, gpui::Action)]
+#[action(namespace = raiju, no_json)]
+pub(crate) struct ToggleHeaderMenu(pub(crate) HeaderMenu);
+
+#[derive(Clone, PartialEq, gpui::Action)]
+#[action(namespace = raiju, no_json)]
+pub(crate) struct SetTimeDisplayPrecision(pub(crate) TimeDisplayPrecision);
 
 pub(super) struct Workspace {
     status: SharedString,
@@ -45,12 +55,13 @@ pub(super) struct Workspace {
     pinned_byte_range: Option<std::ops::Range<usize>>,
     hovered_byte_range: Option<std::ops::Range<usize>>,
     focus_handle: FocusHandle,
-    file_menu_open: bool,
+    header_menu: Option<HeaderMenu>,
     byte_pane_height: Pixels,
     details_pane_width: Pixels,
     show_packet_bytes: bool,
     show_packet_details: bool,
     packet_column_widths: PacketColumnWidths,
+    time_display_precision: TimeDisplayPrecision,
     titlebar_move_pending: Rc<Cell<bool>>,
     visible_packet_indices: Option<Vec<usize>>,
     filter_error: Option<String>,
@@ -143,7 +154,7 @@ impl Workspace {
             pinned_byte_range: None,
             hovered_byte_range: None,
             focus_handle,
-            file_menu_open: false,
+            header_menu: None,
             byte_pane_height: px(220.0),
             packet_column_widths: PacketColumnWidths {
                 number: px(72.0),
@@ -153,6 +164,7 @@ impl Workspace {
                 protocol: px(84.0),
                 length: px(96.0),
             },
+            time_display_precision: TimeDisplayPrecision::Automatic,
             details_pane_width: px(260.0),
             show_packet_bytes: true,
             show_packet_details: true,
@@ -217,28 +229,35 @@ impl Workspace {
     }
 
     fn on_open_capture(&mut self, _: &OpenCapture, _window: &mut Window, cx: &mut Context<Self>) {
-        self.file_menu_open = false;
+        self.header_menu = None;
         cx.notify();
         self.request_open(cx);
     }
 
-    fn on_toggle_file_menu(
+    fn on_toggle_header_menu(
         &mut self,
-        _: &ToggleFileMenu,
+        action: &ToggleHeaderMenu,
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.file_menu_open = !self.file_menu_open;
+        use HeaderMenu::{TimeDisplayFormat, View};
+
+        self.header_menu = match (self.header_menu, action.0) {
+            (Some(TimeDisplayFormat), TimeDisplayFormat) => Some(View),
+            (Some(TimeDisplayFormat), View) => None,
+            (Some(open), target) if open == target => None,
+            (_, target) => Some(target),
+        };
         cx.notify();
     }
 
-    fn on_close_file_menu(
+    fn on_close_header_menu(
         &mut self,
-        _: &CloseFileMenu,
+        _: &CloseHeaderMenu,
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.file_menu_open = false;
+        self.header_menu = None;
         cx.notify();
     }
 
@@ -599,10 +618,10 @@ impl Render for Workspace {
         let body = div()
             .id("workspace")
             .relative()
-            .key_context(if self.file_menu_open {
-                "Workspace FileMenu"
-            } else {
-                "Workspace"
+            .key_context(match self.header_menu {
+                Some(HeaderMenu::File) => "Workspace MenuOpen FileMenu",
+                Some(_) => "Workspace MenuOpen",
+                None => "Workspace",
             })
             .track_focus(&self.focus_handle)
             .on_action(cx.listener(|this, _: &ApplyDisplayFilter, window, cx| {
@@ -615,8 +634,15 @@ impl Render for Workspace {
                 this.apply_filter_chips(cx);
             }))
             .on_action(cx.listener(Self::on_open_capture))
-            .on_action(cx.listener(Self::on_toggle_file_menu))
-            .on_action(cx.listener(Self::on_close_file_menu))
+            .on_action(cx.listener(Self::on_toggle_header_menu))
+            .on_action(cx.listener(Self::on_close_header_menu))
+            .on_action(
+                cx.listener(|this, action: &SetTimeDisplayPrecision, _, cx| {
+                    this.time_display_precision = action.0;
+                    this.header_menu = None;
+                    cx.notify();
+                }),
+            )
             .on_action(cx.listener(Self::on_cancel_capture_load))
             .on_action(cx.listener(|this, _: &TogglePacketBytes, _, cx| {
                 this.show_packet_bytes = !this.show_packet_bytes;
@@ -647,7 +673,8 @@ impl Render for Workspace {
             .text_sm()
             .child(header::render_header(
                 self.is_opening,
-                self.file_menu_open,
+                self.header_menu,
+                self.time_display_precision,
                 window.is_maximized(),
                 inner_radii,
                 window.rem_size(),
@@ -858,7 +885,7 @@ impl Render for Workspace {
                     }),
                 inner_radii,
             ))
-            .when(self.file_menu_open, |root| {
+            .when(self.header_menu.is_some(), |root| {
                 root.child(
                     deferred(
                         div()
@@ -870,7 +897,7 @@ impl Render for Workspace {
                             .occlude()
                             .on_mouse_down(MouseButton::Left, |_, window, cx| {
                                 cx.stop_propagation();
-                                window.dispatch_action(Box::new(CloseFileMenu), cx);
+                                window.dispatch_action(Box::new(CloseHeaderMenu), cx);
                             }),
                     )
                     .priority(1),
