@@ -1,6 +1,7 @@
 use crate::window::{CancelCaptureLoad, TogglePacketBytes, TogglePacketDetails};
 use gpui::{
-    Action, Context, Corners, Pixels, Role, SharedString, Window, div, prelude::*, px, rgb,
+    Action, BoxShadow, Context, Corners, Pixels, Role, SharedString, Window, div, prelude::*, px,
+    rgb,
 };
 
 pub(crate) struct PacketPaneControls {
@@ -153,13 +154,22 @@ struct PaneTooltip(&'static str);
 
 impl Render for PaneTooltip {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .px_2()
-            .py_1()
-            .rounded_md()
-            .bg(rgb(crate::theme::BUTTON_HOVER))
-            .text_color(rgb(crate::theme::TEXT))
-            .text_sm()
-            .child(self.0)
+        div().pl_2().pt_2p5().child(
+            div()
+                .px_2()
+                .py_1()
+                .rounded_lg()
+                .border_1()
+                .border_color(rgb(crate::theme::BORDER))
+                .bg(rgb(crate::theme::MENU_BACKGROUND))
+                .shadow(vec![
+                    BoxShadow::new(px(0.0), px(2.0), gpui::hsla(0.0, 0.0, 0.0, 0.12))
+                        .blur_radius(px(3.0)),
+                    BoxShadow::new(px(0.0), px(1.0), gpui::hsla(0.0, 0.0, 0.0, 0.06)),
+                ])
+                .text_color(rgb(crate::theme::TEXT))
+                .text_sm()
+                .child(div().max_w_72().child(self.0)),
+        )
     }
 }
