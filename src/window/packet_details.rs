@@ -631,15 +631,15 @@ fn render_dns_answer_body(answer: &DnsAnswer<'_>) -> Div {
             answer.record_type, answer.class, answer.ttl
         ))
         .when(answer.record_type == 16, |view| {
-            let text = match parse_dns_txt_rdata(answer.rdata) {
-                Ok(string) => format!(
-                    "First TXT string ({} total): '{}'",
-                    string.len(),
-                    string[0].escape_ascii()
+            match parse_dns_txt_rdata(answer.rdata) {
+                Ok(strings) => view.children(
+                    strings
+                        .into_iter()
+                        .enumerate()
+                        .map(|(index, text)| format!("TXT {}: {}", index + 1, text.escape_ascii())),
                 ),
-                Err(_) => "TXT data could not be decoded".to_owned(),
-            };
-            view.child(text)
+                Err(_) => view.child("TXT data could not be decoded"),
+            }
         })
         .children(match &answer.target_name {
             Ok(Some(labels)) => Some(div().child(format!("Target: {}", format_dns_name(labels)))),
