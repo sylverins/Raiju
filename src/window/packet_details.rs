@@ -65,8 +65,11 @@ impl Workspace {
                 div()
                     .flex()
                     .flex_col()
+                    .child(format!(
+                        "Frame length (reported): {} bytes",
+                        record.reported_length
+                    ))
                     .child(format!("Capture length: {} bytes", record.bytes.len()))
-                    .child(format!("Reported length: {} bytes", record.reported_length))
                     .children(
                         record
                             .diagnostics
@@ -86,34 +89,59 @@ impl Workspace {
         result: Result<EthernetFrame, EthernetFrameError>,
         cx: &Context<Self>,
     ) -> impl IntoElement {
-        self.render_detail_section(
-            DetailSection::Ethernet,
-            "details-ethernet",
-            "Ethernet",
-            cx,
-            |this, cx| match result {
-                Ok(EthernetFrame { header, vlan, .. }) => div()
-                    .flex()
-                    .flex_col()
-                    .child(this.highlightable_field(
-                        "ethernet-destination",
-                        format!("Destination: {}", format_mac(header.destination)),
-                        0..6,
-                        cx,
-                    ))
-                    .child(this.highlightable_field(
-                        "ethernet-source",
-                        format!("Source: {}", format_mac(header.source)),
-                        6..12,
-                        cx,
-                    ))
-                    .child(this.highlightable_field(
-                        "ethernet-type-length",
-                        format!("Type/Length: 0x{:04x}", header.type_or_length),
-                        12..14,
-                        cx,
-                    ))
-                    .children(vlan.map(|tag| {
+        let (header, vlan) = match result {
+            Ok(EthernetFrame { header, vlan, .. }) => (Ok(header), vlan),
+            Err(error) => (Err(error), None),
+        };
+
+        div()
+            .flex()
+            .flex_col()
+            .child(self.render_detail_section(
+                DetailSection::Ethernet,
+                "details-ethernet",
+                "Ethernet",
+                cx,
+                |this, cx| {
+                    match header {
+                        Ok(header) => div()
+                            .flex()
+                            .flex_col()
+                            .child(this.highlightable_field(
+                                "ethernet-destination",
+                                format!("Destination: {}", format_mac(header.destination)),
+                                0..6,
+                                cx,
+                            ))
+                            .child(this.highlightable_field(
+                                "ethernet-source",
+                                format!("Source: {}", format_mac(header.source)),
+                                6..12,
+                                cx,
+                            ))
+                            .child(this.highlightable_field(
+                                "ethernet-type-length",
+                                format_ethernet_type_or_length(header.type_or_length, "Type"),
+                                12..14,
+                                cx,
+                            )),
+
+                        Err(EthernetFrameError::TruncatedHeader) => {
+                            div().child("Ethernet header is incomplete.")
+                        }
+                        Err(EthernetFrameError::TruncatedVlanTag) => {
+                            div().child("VLAN tag is incomplete.")
+                        }
+                    }
+                },
+            ))
+            .children(vlan.map(|tag| {
+                self.render_detail_section(
+                    DetailSection::Vlan,
+                    "details-vlan",
+                    "802.1Q VLAN",
+                    cx,
+                    move |this, cx| {
                         div()
                             .flex()
                             .flex_col()
@@ -125,17 +153,16 @@ impl Workspace {
                             ))
                             .child(this.highlightable_field(
                                 "ethernet-vlan-inner-type-length",
-                                format!("Inner Type/Length: 0x{:04x}", tag.inner_type_or_length),
+                                format_ethernet_type_or_length(
+                                    tag.inner_type_or_length,
+                                    "Encapsulated type",
+                                ),
                                 16..18,
                                 cx,
                             ))
-                    })),
-                Err(EthernetFrameError::TruncatedHeader) => {
-                    div().child("Ethernet header is incomplete.")
-                }
-                Err(EthernetFrameError::TruncatedVlanTag) => div().child("VLAN tag is incomplete."),
-            },
-        )
+                    },
+                )
+            }))
     }
 
     pub(super) fn render_arp_section(
@@ -152,9 +179,9 @@ impl Workspace {
             move |this, cx| match result {
                 Ok(arp) => {
                     let label = match arp.operation {
-                        1 => "ARP: Request".to_owned(),
-                        2 => "ARP: Reply".to_owned(),
-                        other => format!("ARP: Operation {other}"),
+                        1 => "Operation: Request (1)".to_owned(),
+                        2 => "Operation: Reply (2)".to_owned(),
+                        other => format!("Operation: {other}"),
                     };
 
                     let sender_ip = std::net::Ipv4Addr::from(arp.sender_ip);
@@ -217,53 +244,56 @@ impl Workspace {
                 Ok(ipv4) => {
                     let source = std::net::Ipv4Addr::from(ipv4.source);
                     let destination = std::net::Ipv4Addr::from(ipv4.destination);
+                    let fragment_flags = match (ipv4.dont_fragment, ipv4.more_fragments) {
+                        (false, false) => "None",
+                        (true, false) => "DF",
+                        (false, true) => "MF",
+                        (true, true) => "DF, MF",
+                    };
 
                     div()
                         .flex()
                         .flex_col()
                         .child(this.highlightable_field(
-                            "ipv4-source",
-                            format!("Source IPv4: {source}"),
-                            ipv4_start + 12..ipv4_start + 16,
-                            cx,
-                        ))
-                        .child(this.highlightable_field(
-                            "ipv4-destination",
-                            format!("Destination IPv4: {destination}"),
-                            ipv4_start + 16..ipv4_start + 20,
-                            cx,
-                        ))
-                        .child(this.highlightable_field(
                             "ipv4-header-length",
-                            format!("Header Length: {} bytes", ipv4.header_len),
+                            format!("Header length: {} bytes", ipv4.header_len),
                             ipv4_start..ipv4_start + 1,
                             cx,
                         ))
                         .child(this.highlightable_field(
                             "ipv4-total-length",
-                            format!("Total Length: {} bytes", ipv4.total_len),
+                            format!("Total length: {} bytes", ipv4.total_len),
                             ipv4_start + 2..ipv4_start + 4,
                             cx,
                         ))
                         .child(this.highlightable_field(
-                            "ipv4-fragment-offset",
-                            format!("Fragment Offset: {} bytes", ipv4.fragment_offset * 8),
-                            ipv4_start + 6..ipv4_start + 8,
-                            cx,
-                        ))
-                        .child(this.highlightable_field(
                             "ipv4-fragment-flags",
-                            format!(
-                                "Fragment Flags: DF={}, MF={}",
-                                ipv4.dont_fragment, ipv4.more_fragments
-                            ),
+                            format!("Fragment flags: {fragment_flags}"),
                             ipv4_start + 6..ipv4_start + 7,
                             cx,
                         ))
                         .child(this.highlightable_field(
+                            "ipv4-fragment-offset",
+                            format!("Fragment offset: {} bytes", ipv4.fragment_offset * 8),
+                            ipv4_start + 6..ipv4_start + 8,
+                            cx,
+                        ))
+                        .child(this.highlightable_field(
                             "ipv4-protocol",
-                            format!("Protocol: {}", ipv4.protocol),
+                            format!("Protocol: {}", format_ip_protocol(ipv4.protocol)),
                             ipv4_start + 9..ipv4_start + 10,
+                            cx,
+                        ))
+                        .child(this.highlightable_field(
+                            "ipv4-source",
+                            format!("Source address: {source}"),
+                            ipv4_start + 12..ipv4_start + 16,
+                            cx,
+                        ))
+                        .child(this.highlightable_field(
+                            "ipv4-destination",
+                            format!("Destination address: {destination}"),
+                            ipv4_start + 16..ipv4_start + 20,
                             cx,
                         ))
                 }
@@ -289,33 +319,33 @@ impl Workspace {
                     .flex()
                     .flex_col()
                     .child(this.highlightable_field(
-                        "ipv6-source",
-                        format!("Source IPv6: {}", ipv6.source),
-                        ipv6_start + 8..ipv6_start + 24,
-                        cx,
-                    ))
-                    .child(this.highlightable_field(
-                        "ipv6-destination",
-                        format!("Destination IPv6: {}", ipv6.destination),
-                        ipv6_start + 24..ipv6_start + 40,
-                        cx,
-                    ))
-                    .child(this.highlightable_field(
                         "ipv6-payload-length",
-                        format!("Payload Length: {}", ipv6.payload_len),
+                        format!("Payload length: {} bytes", ipv6.payload_len),
                         ipv6_start + 4..ipv6_start + 6,
                         cx,
                     ))
                     .child(this.highlightable_field(
                         "ipv6-next-header",
-                        format!("Next Header: {}", ipv6.next_header),
+                        format!("Next header: {}", format_ip_protocol(ipv6.next_header)),
                         ipv6_start + 6..ipv6_start + 7,
                         cx,
                     ))
                     .child(this.highlightable_field(
                         "ipv6-hop-limit",
-                        format!("Hop Limit: {}", ipv6.hop_limit),
+                        format!("Hop limit: {}", ipv6.hop_limit),
                         ipv6_start + 7..ipv6_start + 8,
+                        cx,
+                    ))
+                    .child(this.highlightable_field(
+                        "ipv6-source",
+                        format!("Source address: {}", ipv6.source),
+                        ipv6_start + 8..ipv6_start + 24,
+                        cx,
+                    ))
+                    .child(this.highlightable_field(
+                        "ipv6-destination",
+                        format!("Destination address: {}", ipv6.destination),
+                        ipv6_start + 24..ipv6_start + 40,
                         cx,
                     )),
                 Err(Ipv6ParseError::Truncated) => div().child("IPv6: Incomplete header"),
@@ -343,6 +373,30 @@ impl Workspace {
                         div()
                             .flex()
                             .flex_col()
+                            .child(this.highlightable_field(
+                                "udp-source-port",
+                                format!("Source port: {}", udp.source_port),
+                                udp_start..udp_start + 2,
+                                cx,
+                            ))
+                            .child(this.highlightable_field(
+                                "udp-destination-port",
+                                format!("Destination port: {}", udp.destination_port),
+                                (udp_start + 2)..(udp_start + 4),
+                                cx,
+                            ))
+                            .child(this.highlightable_field(
+                                "udp-length",
+                                format!("Length: {} bytes", udp.length),
+                                (udp_start + 4)..(udp_start + 6),
+                                cx,
+                            ))
+                            .child(this.highlightable_field(
+                                "udp-checksum",
+                                format!("Checksum: 0x{:04x}", udp.checksum),
+                                (udp_start + 6)..(udp_start + 8),
+                                cx,
+                            ))
                             .children(match status {
                                 UdpDatagramStatus::Complete => None,
                                 UdpDatagramStatus::Truncated => Some("Payload not fully captured"),
@@ -350,30 +404,6 @@ impl Workspace {
                                     Some("Length exceeds IPv4 payload")
                                 }
                             })
-                            .child(this.highlightable_field(
-                                "udp-source-port",
-                                format!("Source Port: {}", udp.source_port),
-                                udp_start..udp_start + 2,
-                                cx,
-                            ))
-                            .child(this.highlightable_field(
-                                "udp-destination-port",
-                                format!("Destination Port: {}", udp.destination_port),
-                                (udp_start + 2)..(udp_start + 4),
-                                cx,
-                            ))
-                            .child(this.highlightable_field(
-                                "udp-length",
-                                format!("Length: {}", udp.length),
-                                (udp_start + 4)..(udp_start + 6),
-                                cx,
-                            ))
-                            .child(this.highlightable_field(
-                                "udp-checksum",
-                                format!("Checksum: 0x{:04X}", udp.checksum),
-                                (udp_start + 6)..(udp_start + 8),
-                                cx,
-                            ))
                     },
                 ))
                 .children(dns.map(|(header, questions, answers)| {
@@ -401,7 +431,7 @@ impl Workspace {
                     .flex_col()
                     .child(this.highlightable_field(
                         "icmpv4-type",
-                        format!("Type: {}", icmp.message_type),
+                        format!("Type: {}", format_icmpv4_type(icmp.message_type)),
                         icmp_start..icmp_start + 1,
                         cx,
                     ))
@@ -413,7 +443,7 @@ impl Workspace {
                     ))
                     .child(this.highlightable_field(
                         "icmpv4-checksum",
-                        format!("Checksum: 0x{:04X}", icmp.checksum),
+                        format!("Checksum: 0x{:04x}", icmp.checksum),
                         (icmp_start + 2)..(icmp_start + 4),
                         cx,
                     ))
@@ -431,13 +461,13 @@ impl Workspace {
                                 .flex_col()
                                 .child(this.highlightable_field(
                                     "icmpv4-identifier",
-                                    format!("Identifier: {}", identifier),
+                                    format!("Identifier: {identifier} (0x{identifier:04x})"),
                                     (icmp_start + 4)..(icmp_start + 6),
                                     cx,
                                 ))
                                 .child(this.highlightable_field(
                                     "icmpv4-sequence",
-                                    format!("Sequence: {}", sequence),
+                                    format!("Sequence number: {sequence}"),
                                     (icmp_start + 6)..(icmp_start + 8),
                                     cx,
                                 ));
@@ -466,37 +496,37 @@ impl Workspace {
                     .flex_col()
                     .child(this.highlightable_field(
                         "tcp-source-port",
-                        format!("Source Port: {}", tcp.source_port),
+                        format!("Source port: {}", tcp.source_port),
                         tcp_start..(tcp_start + 2),
                         cx,
                     ))
                     .child(this.highlightable_field(
                         "tcp-destination-port",
-                        format!("Destination Port: {}", tcp.destination_port),
+                        format!("Destination port: {}", tcp.destination_port),
                         (tcp_start + 2)..(tcp_start + 4),
                         cx,
                     ))
                     .child(this.highlightable_field(
                         "tcp-sequence-number",
-                        format!("Sequence Number: {}", tcp.sequence_number),
+                        format!("Sequence number (raw): {}", tcp.sequence_number),
                         (tcp_start + 4)..(tcp_start + 8),
                         cx,
                     ))
                     .child(this.highlightable_field(
                         "tcp-acknowledgment-number",
-                        format!("Acknowledgment Number: {}", tcp.acknowledgment_number),
+                        format!("Acknowledgment number (raw): {}", tcp.acknowledgment_number),
                         (tcp_start + 8)..(tcp_start + 12),
                         cx,
                     ))
                     .child(this.highlightable_field(
                         "tcp-header-length",
-                        format!("Header Length: {}", tcp.header_len),
+                        format!("Header length: {} bytes", tcp.header_len),
                         (tcp_start + 12)..(tcp_start + 13),
                         cx,
                     ))
                     .child(this.highlightable_field(
                         "tcp-flags",
-                        format!("Flags: 0x{:02X}", tcp.flags),
+                        format!("Flags: {}", format_tcp_flags(tcp.flags)),
                         (tcp_start + 13)..(tcp_start + 14),
                         cx,
                     ))
@@ -508,7 +538,7 @@ impl Workspace {
                     ))
                     .child(this.highlightable_field(
                         "tcp-checksum",
-                        format!("Checksum: 0x{:04X}", tcp.checksum),
+                        format!("Checksum: 0x{:04x}", tcp.checksum),
                         (tcp_start + 16)..(tcp_start + 18),
                         cx,
                     )),
@@ -544,7 +574,7 @@ impl Workspace {
                     })
                     .child(this.highlightable_field(
                         "dns-transaction-id",
-                        format!("Transaction ID 0x{:04x}", header.transaction_id),
+                        format!("Transaction ID: 0x{:04x}", header.transaction_id),
                         dns_start..dns_start + 2,
                         cx,
                     ))
@@ -581,10 +611,10 @@ impl Workspace {
                                 Ok(questions) => div().flex().flex_col().children(
                                     questions.into_iter().map(|question| {
                                         format!(
-                                            "{} — Type: {} - Class: {}",
+                                            "{} — {}, {}",
                                             format_dns_name(&question.labels),
-                                            question.qtype,
-                                            question.qclass,
+                                            format_dns_type(question.qtype),
+                                            format_dns_class(question.qclass),
                                         )
                                     }),
                                 ),
@@ -619,7 +649,10 @@ impl Workspace {
                     .flex()
                     .flex_col()
                     .children(answers.into_iter().enumerate().map(|(index, answer)| {
-                        let title = format!("{}. {}", index + 1, format_dns_name(&answer.labels),);
+                        let owner = format_dns_name(&answer.labels);
+                        let record_type = dns_type_name(answer.record_type)
+                            .map_or_else(|| format!("Type {}", answer.record_type), str::to_owned);
+                        let title = format!("{}. {owner} ({record_type})", index + 1,);
 
                         div().child(this.render_detail_section(
                             DetailSection::DnsAnswer(index),
@@ -638,10 +671,9 @@ fn render_dns_answer_body(answer: &DnsAnswer<'_>) -> Div {
     div()
         .flex()
         .flex_col()
-        .child(format!(
-            "Type: {} - Class: {} - TTL: {} s",
-            answer.record_type, answer.class, answer.ttl
-        ))
+        .child(format!("Type: {}", format_dns_type(answer.record_type)))
+        .child(format!("Class: {}", format_dns_class(answer.class)))
+        .child(format!("TTL: {} s", answer.ttl))
         .when(answer.record_type == 16, |view| {
             match parse_dns_txt_rdata(answer.rdata) {
                 Ok(strings) => view.children(
@@ -683,6 +715,89 @@ fn render_dns_answer_body(answer: &DnsAnswer<'_>) -> Div {
         })
 }
 
+fn format_ethernet_type_or_length(value: u16, type_label: &str) -> String {
+    match value {
+        0..=1500 => format!("Length: {value} bytes"),
+        1501..=1535 => format!("Type/length: 0x{value:04x} (undefined)"),
+        0x0800 => format!("{type_label}: IPv4 (0x{value:04x})"),
+        0x0806 => format!("{type_label}: ARP (0x{value:04x})"),
+        0x8100 => format!("{type_label}: 802.1Q VLAN (0x{value:04x})"),
+        0x86dd => format!("{type_label}: IPv6 (0x{value:04x})"),
+        _ => format!("{type_label}: 0x{value:04x}"),
+    }
+}
+
+fn format_ip_protocol(protocol: u8) -> String {
+    let name = match protocol {
+        1 => "ICMPv4",
+        6 => "TCP",
+        17 => "UDP",
+        58 => "ICMPv6",
+        _ => return protocol.to_string(),
+    };
+    format!("{name} ({protocol})")
+}
+
+fn format_tcp_flags(flags: u8) -> String {
+    let names = [
+        (0x01, "FIN"),
+        (0x02, "SYN"),
+        (0x04, "RST"),
+        (0x08, "PSH"),
+        (0x10, "ACK"),
+        (0x20, "URG"),
+        (0x40, "ECE"),
+        (0x80, "CWR"),
+    ]
+    .into_iter()
+    .filter_map(|(bit, name)| (flags & bit != 0).then_some(name))
+    .collect::<Vec<_>>();
+
+    if names.is_empty() {
+        format!("0x{flags:02x}")
+    } else {
+        format!("0x{flags:02x} ({})", names.join(", "))
+    }
+}
+
+fn format_icmpv4_type(message_type: u8) -> String {
+    let name = match message_type {
+        0 => "Echo reply",
+        3 => "Destination unreachable",
+        8 => "Echo request",
+        11 => "Time exceeded",
+        _ => return message_type.to_string(),
+    };
+    format!("{name} ({message_type})")
+}
+
+fn dns_type_name(record_type: u16) -> Option<&'static str> {
+    match record_type {
+        1 => Some("A"),
+        2 => Some("NS"),
+        5 => Some("CNAME"),
+        12 => Some("PTR"),
+        15 => Some("MX"),
+        16 => Some("TXT"),
+        28 => Some("AAAA"),
+        _ => None,
+    }
+}
+
+fn format_dns_type(record_type: u16) -> String {
+    match dns_type_name(record_type) {
+        Some(name) => format!("{name} ({record_type})"),
+        None => record_type.to_string(),
+    }
+}
+
+fn format_dns_class(class: u16) -> String {
+    match class {
+        1 => "IN (1)".to_owned(),
+        _ => class.to_string(),
+    }
+}
+
 fn format_dns_name(labels: &[Vec<u8>]) -> String {
     if labels.is_empty() {
         return ".".to_owned();
@@ -704,4 +819,22 @@ fn format_dns_name(labels: &[Vec<u8>]) -> String {
     }
 
     name
+}
+
+#[cfg(test)]
+mod tests {
+    use super::format_ethernet_type_or_length;
+
+    #[test]
+    fn distinguishes_ethernet_lengths_from_ethertypes() {
+        assert_eq!(
+            format_ethernet_type_or_length(1500, "Type"),
+            "Length: 1500 bytes"
+        );
+        assert_eq!(
+            format_ethernet_type_or_length(1501, "Type"),
+            "Type/length: 0x05dd (undefined)"
+        );
+        assert_eq!(format_ethernet_type_or_length(1536, "Type"), "Type: 0x0600");
+    }
 }

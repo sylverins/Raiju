@@ -110,6 +110,7 @@ struct DetailsPaneDrag;
 enum DetailSection {
     Frame,
     Ethernet,
+    Vlan,
     Arp,
     Ipv4,
     Ipv6,
