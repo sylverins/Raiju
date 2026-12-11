@@ -100,9 +100,12 @@ pub fn load_capture<R: Read>(
                 return Err(CaptureError::Cancelled);
             }
 
-            return Ok(collect_capture(metadata, limits, is_cancelled, || {
-                next_pcapng_record(&mut reader, timestamp_precision)
-            }));
+            return Ok(collect_capture(
+                metadata,
+                limits,
+                is_cancelled,
+                |is_cancelled| next_pcapng_record(&mut reader, timestamp_precision, is_cancelled),
+            ));
         }
     };
 
@@ -110,16 +113,16 @@ pub fn load_capture<R: Read>(
         return Err(CaptureError::Cancelled);
     }
 
-    Ok(collect_capture(metadata, limits, is_cancelled, || {
+    Ok(collect_capture(metadata, limits, is_cancelled, |_| {
         next_record(&mut reader)
     }))
 }
 
-fn collect_capture(
+fn collect_capture<C: FnMut() -> bool>(
     metadata: CaptureMetadata,
     limits: LoadLimits,
-    mut is_cancelled: impl FnMut() -> bool,
-    mut read_next: impl FnMut() -> Result<Option<PacketRecord>, CaptureError>,
+    mut is_cancelled: C,
+    mut read_next: impl FnMut(&mut C) -> Result<Option<PacketRecord>, CaptureError>,
 ) -> LoadedCapture {
     let mut records = Vec::new();
     let mut packet_facts = Vec::new();
@@ -130,9 +133,12 @@ fn collect_capture(
             break LoadStop::Cancelled;
         }
 
-        match read_next() {
+        match read_next(&mut is_cancelled) {
             Ok(None) => {
                 break LoadStop::Complete;
+            }
+            Err(CaptureError::Cancelled) => {
+                break LoadStop::Cancelled;
             }
             Err(error) => {
                 break LoadStop::ReadError(error);
@@ -260,11 +266,17 @@ fn open_pcap<R: Read>(input: R) -> Result<(PcapReader<R>, CaptureMetadata), Capt
 fn next_pcapng_record<R: Read>(
     reader: &mut PcapNgReader<R>,
     timestamp_precision: TimestampPrecision,
+    is_cancelled: &mut impl FnMut() -> bool,
 ) -> Result<Option<PacketRecord>, CaptureError> {
     use pcap_file::pcapng::Block;
 
     loop {
+        if is_cancelled() {
+            return Err(CaptureError::Cancelled);
+        }
+
         let metadata = match reader.next_block() {
+            None if is_cancelled() => return Err(CaptureError::Cancelled),
             None => return Ok(None),
             Some(Err(error)) => return Err(CaptureError::PcapNgReader(error)),
             Some(Ok((Block::EnhancedPacket(packet), _))) => {
@@ -357,10 +369,11 @@ mod tests {
     use pcap_file::pcapng::blocks::interface_description::{
         InterfaceDescriptionOption, InterfaceTsResolution,
     };
+    use pcap_file::pcapng::blocks::interface_statistics::InterfaceStatisticsBlock;
     use pcap_file::pcapng::{Block, PcapNgWriter};
     use pcap_file::{DataLink, Endianness};
     use std::io::Cursor;
-    use std::{borrow::Cow, time::Duration};
+    use std::{borrow::Cow, cell::Cell, io, io::Read, time::Duration};
 
     fn ethernet_microseconds_header() -> Vec<u8> {
         vec![
@@ -612,7 +625,7 @@ mod tests {
                 checks += 1;
                 checks > 1
             },
-            || {
+            |_| {
                 reads += 1;
                 next_record(&mut reader)
             },
@@ -748,6 +761,80 @@ mod tests {
             result,
             Err(CaptureError::Header(HeaderError::UnsupportedLinkType))
         ));
+    }
+
+    #[test]
+    fn cancellation_during_trailing_pcapng_metadata_preserves_loaded_prefix() {
+        struct CancelOnMetadata<'a> {
+            remaining: &'a [u8],
+            cancelled: &'a Cell<bool>,
+            read_after_cancel: &'a Cell<bool>,
+        }
+
+        impl Read for CancelOnMetadata<'_> {
+            fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+                if self.cancelled.get() && !buf.is_empty() {
+                    self.read_after_cancel.set(true);
+                }
+                let size = self.remaining.read(buf)?;
+                if size != 0 && self.remaining.is_empty() {
+                    self.cancelled.set(true);
+                }
+                Ok(size)
+            }
+        }
+
+        let mut writer = PcapNgWriter::new(Vec::new()).expect("write section header");
+        let interface = InterfaceDescriptionBlock::new(DataLink::ETHERNET, 65_535);
+        writer
+            .write_block(&Block::InterfaceDescription(interface))
+            .expect("write Ethernet interface");
+        let frame = [0x11; 60];
+        writer
+            .write_block(&Block::EnhancedPacket(EnhancedPacketBlock {
+                interface_id: 0,
+                timestamp: Duration::from_secs(12),
+                original_len: 60,
+                data: Cow::Borrowed(&frame),
+                options: Vec::new(),
+            }))
+            .expect("write enhanced packet");
+        let metadata_start = writer.get_ref().len();
+        writer
+            .write_block(&Block::InterfaceStatistics(InterfaceStatisticsBlock {
+                interface_id: 0,
+                timestamp: Duration::from_secs(13),
+                options: Vec::new(),
+            }))
+            .expect("write trailing interface statistics");
+
+        let fixture = writer.into_inner();
+        let (prefix, metadata) = fixture.split_at(metadata_start);
+        let cancelled = Cell::new(false);
+        let read_after_cancel = Cell::new(false);
+        let input = prefix.chain(CancelOnMetadata {
+            remaining: metadata,
+            cancelled: &cancelled,
+            read_after_cancel: &read_after_cancel,
+        });
+        let capture = load_capture(
+            input,
+            LoadLimits {
+                max_packets: 2,
+                max_captured_bytes: 120,
+            },
+            || cancelled.get(),
+        )
+        .expect("open Ethernet PCAPNG");
+
+        assert!(
+            matches!(capture.stop, LoadStop::Cancelled),
+            "{:?}",
+            capture.stop
+        );
+        assert_eq!(capture.records.len(), 1);
+        assert_eq!(capture.records[0].bytes.as_slice(), &frame);
+        assert!(!read_after_cancel.get());
     }
 
     #[test]
