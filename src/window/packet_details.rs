@@ -564,21 +564,29 @@ impl Workspace {
             "Domain Name System",
             cx,
             move |this, cx| {
+                let is_response = header.is_response();
+                let message_kind = if is_response {
+                    "DNS Response"
+                } else {
+                    "DNS Query"
+                };
+
                 div()
                     .flex()
                     .flex_col()
-                    .child(if header.is_response() {
-                        "DNS Response"
-                    } else {
-                        "DNS Query"
-                    })
+                    .child(this.highlightable_field(
+                        "dns-message-kind",
+                        message_kind.to_owned(),
+                        dns_start + 2..dns_start + 3,
+                        cx,
+                    ))
                     .child(this.highlightable_field(
                         "dns-transaction-id",
                         format!("Transaction ID: 0x{:04x}", header.transaction_id),
                         dns_start..dns_start + 2,
                         cx,
                     ))
-                    .children(header.is_response().then(|| {
+                    .children(is_response.then(|| {
                         let code = header.response_code();
                         let name = match code {
                             0 => Some("NOERROR"),
@@ -596,7 +604,7 @@ impl Workspace {
                         this.highlightable_field(
                             "dns-response-code",
                             label,
-                            dns_start + 2..dns_start + 4,
+                            dns_start + 3..dns_start + 4,
                             cx,
                         )
                     }))
