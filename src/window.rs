@@ -9,8 +9,8 @@ use gpui::{
 use raiju_core::{
     CaptureError, EthernetPayload, FilterPredicate, Ipv4Transport, LoadLimits, LoadStop,
     LoadedCapture, PacketRecord, UdpDatagramStatus, load_capture, matching_packet_indices,
-    parse_display_filter, parse_dns_answers, parse_dns_header, parse_ethernet_frame,
-    parse_ethernet_payload, parse_first_dns_question, parse_ipv4_transport,
+    parse_display_filter, parse_dns_answers, parse_dns_header, parse_dns_questions,
+    parse_ethernet_frame, parse_ethernet_payload, parse_ipv4_transport,
 };
 use std::sync::{
     Arc,
@@ -117,6 +117,7 @@ enum DetailSection {
     Tcp,
     Udp,
     Dns,
+    DnsQuestions,
     DnsAnswers,
     DnsAnswer(usize),
 }
@@ -530,9 +531,13 @@ impl Render for Workspace {
                             {
                                 udp.complete_payload(payload).and_then(|message| {
                                     let header = parse_dns_header(message).ok()?;
-                                    let question = parse_first_dns_question(message).ok()?;
-                                    let answers = parse_dns_answers(message);
-                                    Some((header, question, answers))
+                                    let questions = parse_dns_questions(message);
+                                    let answers = if questions.is_ok() && header.answer_count > 0 {
+                                        parse_dns_answers(message)
+                                    } else {
+                                        Ok(Vec::new())
+                                    };
+                                    Some((header, questions, answers))
                                 })
                             } else {
                                 None

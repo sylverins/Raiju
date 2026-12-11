@@ -10,7 +10,7 @@ use raiju_core::{
 
 type ParsedDns<'a> = (
     DnsHeader,
-    Option<DnsQuestion>,
+    Result<Vec<DnsQuestion>, DnsParseError>,
     Result<Vec<DnsAnswer<'a>>, DnsParseError>,
 );
 
@@ -376,8 +376,8 @@ impl Workspace {
                             ))
                     },
                 ))
-                .children(dns.map(|(header, question, answers)| {
-                    self.render_dns_section(udp_start + 8, header, question, answers, cx)
+                .children(dns.map(|(header, questions, answers)| {
+                    self.render_dns_section(udp_start + 8, header, questions, answers, cx)
                 })),
             Err(UdpParseError::Truncated) => div().child("UDP: Incomplete header"),
             Err(UdpParseError::InvalidLength) => div().child("UDP: Invalid length"),
@@ -524,7 +524,7 @@ impl Workspace {
         &self,
         dns_start: usize,
         header: DnsHeader,
-        question: Option<DnsQuestion>,
+        questions: Result<Vec<DnsQuestion>, DnsParseError>,
         answers: Result<Vec<DnsAnswer<'_>>, DnsParseError>,
         cx: &Context<Self>,
     ) -> impl IntoElement {
@@ -570,16 +570,28 @@ impl Workspace {
                             cx,
                         )
                     }))
-                    .children(question.map(|question| {
-                        div()
-                            .flex()
-                            .flex_col()
-                            .child(format_dns_name(&question.labels))
-                            .child(format!(
-                                "Question type {} and class {}",
-                                question.qtype, question.qclass
-                            ))
-                    }))
+                    .when(header.question_count > 0, |view| {
+                        let title = format!("Questions ({})", header.question_count);
+                        view.child(this.render_detail_section(
+                            DetailSection::DnsQuestions,
+                            "details-dns-questions",
+                            &title,
+                            cx,
+                            |_, _| match questions {
+                                Ok(questions) => div().flex().flex_col().children(
+                                    questions.into_iter().map(|question| {
+                                        format!(
+                                            "{} — Type: {} - Class: {}",
+                                            format_dns_name(&question.labels),
+                                            question.qtype,
+                                            question.qclass,
+                                        )
+                                    }),
+                                ),
+                                Err(_) => div().child("DNS questions could not be decoded"),
+                            },
+                        ))
+                    })
                     .children(match answers {
                         Ok(answers) if !answers.is_empty() => {
                             Some(this.render_dns_answers(answers, cx))

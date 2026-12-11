@@ -62,23 +62,36 @@ pub struct DnsQuestion {
     pub qclass: u16,
 }
 
-pub fn parse_first_dns_question(bytes: &[u8]) -> Result<Option<DnsQuestion>, DnsParseError> {
+pub fn parse_dns_questions(bytes: &[u8]) -> Result<Vec<DnsQuestion>, DnsParseError> {
     let header = parse_dns_header(bytes)?;
-    if header.question_count == 0 {
-        return Ok(None);
+    let mut cursor = 12;
+    let mut questions = Vec::new();
+    for _ in 0..header.question_count {
+        let (question, next_offset) = parse_dns_question_at(bytes, cursor)?;
+        questions.push(question);
+        cursor = next_offset;
     }
+    Ok(questions)
+}
 
-    let (labels, cursor) = parse_dns_name(bytes, 12)?;
-
+fn parse_dns_question_at(
+    bytes: &[u8],
+    start: usize,
+) -> Result<(DnsQuestion, usize), DnsParseError> {
+    let (labels, fields_start) = parse_dns_name(bytes, start)?;
+    let end = fields_start + 4;
     let fields = bytes
-        .get(cursor..cursor + 4)
+        .get(fields_start..end)
         .ok_or(DnsParseError::TruncatedQuestion)?;
 
-    Ok(Some(DnsQuestion {
-        labels,
-        qtype: u16::from_be_bytes([fields[0], fields[1]]),
-        qclass: u16::from_be_bytes([fields[2], fields[3]]),
-    }))
+    Ok((
+        DnsQuestion {
+            labels,
+            qtype: u16::from_be_bytes([fields[0], fields[1]]),
+            qclass: u16::from_be_bytes([fields[2], fields[3]]),
+        },
+        end,
+    ))
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -197,12 +210,7 @@ pub fn parse_dns_answers(bytes: &[u8]) -> Result<Vec<DnsAnswer<'_>>, DnsParseErr
     let mut cursor = 12;
 
     for _ in 0..header.question_count {
-        let (_, name_end) = parse_dns_name(bytes, cursor)?;
-        let question_end = name_end + 4;
-        bytes
-            .get(name_end..question_end)
-            .ok_or(DnsParseError::TruncatedQuestion)?;
-        cursor = question_end;
+        cursor = parse_dns_question_at(bytes, cursor)?.1;
     }
 
     let mut answers = Vec::new();
@@ -319,25 +327,34 @@ mod tests {
     }
 
     #[test]
-    fn reads_txt_question_and_rejects_truncated_class() {
-        let mut message = vec![
-            0x10, 0x32, 0x01, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-        ];
-        message.extend_from_slice(b"\x06google\x03com\x00\x00\x10\x00\x01");
+    fn reads_both_questions_before_the_answer() {
+        let mut message = vec![0x10, 0x32, 0x81, 0x80, 0, 2, 0, 1, 0, 0, 0, 0];
+        message.extend_from_slice(b"\x07example\x03com\x00\x00\x01\x00\x01");
+        message.extend_from_slice(b"\x03www\xc0\x0c\x00\x10\x00\x01");
+        let questions_end = message.len();
+        message.extend_from_slice(&[0xc0, 0x0c, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4, 192, 0, 2, 1]);
 
-        let question = parse_first_dns_question(&message)
-            .expect("DNS question should parse")
-            .expect("message should contain a question");
-
-        assert_eq!(question.labels, vec![b"google".to_vec(), b"com".to_vec()]);
-        assert_eq!(question.qtype, 16);
-        assert_eq!(question.qclass, 1);
-
-        message.pop();
-
+        let questions = parse_dns_questions(&message).expect("read both questions");
+        assert_eq!(questions.len(), 2);
         assert_eq!(
-            parse_first_dns_question(&message),
-            Err(DnsParseError::TruncatedQuestion),
+            questions[0].labels,
+            vec![b"example".to_vec(), b"com".to_vec()]
+        );
+        assert_eq!((questions[0].qtype, questions[0].qclass), (1, 1,));
+        assert_eq!(
+            questions[1].labels,
+            vec![b"www".to_vec(), b"example".to_vec(), b"com".to_vec()]
+        );
+        assert_eq!((questions[1].qtype, questions[1].qclass), (16, 1));
+        assert_eq!(
+            parse_dns_answers(&message).unwrap()[0].rdata,
+            &[192, 0, 2, 1]
+        );
+
+        message.truncate(questions_end - 1);
+        assert_eq!(
+            parse_dns_questions(&message),
+            Err(DnsParseError::TruncatedQuestion)
         );
     }
 

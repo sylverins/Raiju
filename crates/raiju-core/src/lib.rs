@@ -40,7 +40,7 @@ pub use udp::{UdpDatagramStatus, UdpHeader, UdpParseError, parse_udp_header};
 
 pub use dns::{
     DnsAnswer, DnsHeader, DnsNameData, DnsParseError, DnsQuestion, parse_dns_answers,
-    parse_dns_header, parse_dns_txt_rdata, parse_first_dns_question,
+    parse_dns_header, parse_dns_questions, parse_dns_txt_rdata,
 };
 
 pub use icmpv4::{Icmpv4Echo, Icmpv4Header, Icmpv4ParseError, parse_icmpv4_header};
