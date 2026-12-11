@@ -20,6 +20,7 @@ pub enum DnsParseError {
     InvalidTxtData,
     InvalidAddressLength,
     InvalidNameData,
+    InvalidMxData,
 }
 
 impl DnsHeader {
@@ -81,13 +82,22 @@ pub fn parse_first_dns_question(bytes: &[u8]) -> Result<Option<DnsQuestion>, Dns
 }
 
 #[derive(Debug, PartialEq, Eq)]
+pub enum DnsNameData {
+    Target(Vec<Vec<u8>>),
+    MailExchange {
+        preference: u16,
+        exchange: Vec<Vec<u8>>,
+    },
+}
+
+#[derive(Debug, PartialEq, Eq)]
 pub struct DnsAnswer<'a> {
     pub labels: Vec<Vec<u8>>,
     pub record_type: u16,
     pub class: u16,
     pub ttl: u32,
     pub rdata: &'a [u8],
-    pub target_name: Result<Option<Vec<Vec<u8>>>, DnsParseError>,
+    pub name_data: Result<Option<DnsNameData>, DnsParseError>,
 }
 
 impl DnsAnswer<'_> {
@@ -129,8 +139,12 @@ fn parse_dns_answer_at(
     let rdata = bytes
         .get(rdata_start..next_offset)
         .ok_or(DnsParseError::TruncatedAnswer)?;
-    let target_name = match record_type {
-        5 | 12 => parse_dns_name_rdata(&bytes[..next_offset], rdata_start).map(Some),
+    let message_through_rdata = &bytes[..next_offset];
+    let name_data = match record_type {
+        5 | 12 => parse_dns_name_rdata(message_through_rdata, rdata_start)
+            .map(DnsNameData::Target)
+            .map(Some),
+        15 => parse_dns_mx_rdata(message_through_rdata, rdata_start).map(Some),
         _ => Ok(None),
     };
 
@@ -141,7 +155,7 @@ fn parse_dns_answer_at(
             class,
             ttl,
             rdata,
-            target_name,
+            name_data,
         },
         next_offset,
     ))
@@ -158,6 +172,24 @@ fn parse_dns_name_rdata(
     }
 
     Ok(labels)
+}
+
+fn parse_dns_mx_rdata(
+    message_through_rdata: &[u8],
+    rdata_start: usize,
+) -> Result<DnsNameData, DnsParseError> {
+    let exchange_start = rdata_start + 2;
+    let preference = message_through_rdata
+        .get(rdata_start..exchange_start)
+        .ok_or(DnsParseError::InvalidMxData)?;
+    let preference = u16::from_be_bytes([preference[0], preference[1]]);
+    let exchange = parse_dns_name_rdata(message_through_rdata, exchange_start)
+        .map_err(|_| DnsParseError::InvalidMxData)?;
+
+    Ok(DnsNameData::MailExchange {
+        preference,
+        exchange,
+    })
 }
 
 pub fn parse_dns_answers(bytes: &[u8]) -> Result<Vec<DnsAnswer<'_>>, DnsParseError> {
@@ -356,10 +388,13 @@ mod tests {
         let answers = parse_dns_answers(&message).expect("decode both answers");
         assert_eq!(answers.len(), 2);
 
-        let expected = [b"www".to_vec(), b"example".to_vec(), b"com".to_vec()];
+        let expected = Ok(Some(DnsNameData::Target(vec![
+            b"www".to_vec(),
+            b"example".to_vec(),
+            b"com".to_vec(),
+        ])));
         for answer in &answers {
-            let target = answer.target_name.as_ref().expect("decode target");
-            assert_eq!(target.as_deref(), Some(expected.as_slice()));
+            assert_eq!(answer.name_data, expected);
         }
     }
 
@@ -371,8 +406,40 @@ mod tests {
         message.extend_from_slice(&[0, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4, 192, 0, 2, 1]);
 
         let answers = parse_dns_answers(&message).expect("read both answer records");
-        assert_eq!(answers[0].target_name, Err(DnsParseError::InvalidNameData));
+        assert_eq!(answers[0].name_data, Err(DnsParseError::InvalidNameData));
         assert_eq!(answers[1].rdata, &[192, 0, 2, 1]);
+    }
+
+    #[test]
+    fn reads_mx_preference_and_compressed_exchange() {
+        let mut message = vec![0x10, 0x32, 0x81, 0x80, 0, 1, 0, 1, 0, 0, 0, 0];
+        message.extend_from_slice(b"\x07example\x03com\x00\x00\x0f\x00\x01");
+        message.extend_from_slice(&[0xc0, 0x0c, 0, 15, 0, 1, 0, 0, 0, 60, 0, 9]);
+        message.extend_from_slice(b"\x01\x2c\x04mail\xc0\x0c");
+
+        let answers = parse_dns_answers(&message).expect("read MX answer");
+        assert_eq!(
+            answers[0].name_data,
+            Ok(Some(DnsNameData::MailExchange {
+                preference: 300,
+                exchange: vec![b"mail".to_vec(), b"example".to_vec(), b"com".to_vec()]
+            }))
+        );
+    }
+
+    #[test]
+    fn mx_fields_cannot_read_the_next_answer() {
+        for rdata in [&b"\x01"[..], &b"\x01\x2c\x04mail"[..]] {
+            let mut message = vec![0x10, 0x32, 0x81, 0x80, 0, 0, 0, 2, 0, 0, 0, 0];
+            let rdlength = u8::try_from(rdata.len()).expect("small fixture");
+            message.extend_from_slice(&[0, 0, 15, 0, 1, 0, 0, 0, 60, 0, rdlength]);
+            message.extend_from_slice(rdata);
+            message.extend_from_slice(&[0, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4, 192, 0, 2, 1]);
+
+            let answers = parse_dns_answers(&message).expect("read both answer records");
+            assert_eq!(answers[0].name_data, Err(DnsParseError::InvalidMxData));
+            assert_eq!(answers[1].rdata, &[192, 0, 2, 1]);
+        }
     }
 
     #[test]

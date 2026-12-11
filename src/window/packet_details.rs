@@ -2,7 +2,7 @@ use super::scrollbar::ScrollbarTarget;
 use super::{DetailSection, Workspace, format_mac};
 use gpui::{Context, Div, Stateful, div, prelude::*, px};
 use raiju_core::{
-    ArpParseError, DnsAnswer, DnsHeader, DnsParseError, DnsQuestion, EthernetFrame,
+    ArpParseError, DnsAnswer, DnsHeader, DnsNameData, DnsParseError, DnsQuestion, EthernetFrame,
     EthernetFrameError, EthernetIpv4Arp, Icmpv4Echo, Icmpv4Header, Icmpv4ParseError, Ipv4Header,
     Ipv4ParseError, Ipv6Header, Ipv6ParseError, PacketDiagnostic, PacketRecord, TcpHeader,
     TcpParseError, UdpDatagramStatus, UdpHeader, UdpParseError, parse_dns_txt_rdata,
@@ -641,9 +641,22 @@ fn render_dns_answer_body(answer: &DnsAnswer<'_>) -> Div {
                 Err(_) => view.child("TXT data could not be decoded"),
             }
         })
-        .children(match &answer.target_name {
-            Ok(Some(labels)) => Some(div().child(format!("Target: {}", format_dns_name(labels)))),
+        .children(match &answer.name_data {
+            Ok(Some(DnsNameData::Target(labels))) => {
+                Some(div().child(format!("Target: {}", format_dns_name(labels))))
+            }
+            Ok(Some(DnsNameData::MailExchange {
+                preference,
+                exchange,
+            })) => Some(
+                div()
+                    .flex()
+                    .flex_col()
+                    .child(format!("Preference: {preference}"))
+                    .child(format!("Mail exchange: {}", format_dns_name(exchange))),
+            ),
             Ok(None) => None,
+            Err(DnsParseError::InvalidMxData) => Some(div().child("MX data could not be decoded")),
             Err(_) => Some(div().child("Target name could not be decoded")),
         })
         .children(match answer.ip_address() {
