@@ -19,10 +19,9 @@ pub(crate) fn render_status_bar(
     inner_radii: Corners<Pixels>,
 ) -> impl IntoElement {
     div()
-        .px_3()
-        .py_1()
+        .p_1()
         .flex_shrink_0()
-        .text_sm()
+        .text_xs()
         .bg(rgb(crate::theme::BACKGROUND))
         .border_color(rgb(crate::theme::BORDER))
         .border_t(px(1.0))
@@ -44,7 +43,7 @@ pub(crate) fn render_status_bar(
                 .items_center()
                 .gap_2()
                 .flex_shrink_0()
-                .child(div().w(px(1.0)).h(px(12.0)).bg(rgb(0x505050)))
+                .child(separator())
                 .child(label)
         }))
         .children(incomplete_reason.map(|reason| div().child(reason)))
@@ -101,6 +100,10 @@ pub(crate) fn render_status_bar(
         }))
 }
 
+fn separator() -> impl IntoElement {
+    div().w_px().h_4().flex_shrink_0().bg(rgb(0x505050))
+}
+
 fn pane_button(
     id: &'static str,
     icon: &'static [u8],
@@ -122,19 +125,18 @@ fn pane_button(
         .flex()
         .items_center()
         .justify_center()
-        .w(px(26.0))
-        .h(px(26.0))
-        .rounded_md()
-        .when(active && enabled, |button| {
-            button.bg(rgb(crate::theme::SELECTION_BACKGROUND))
-        })
+        .size(px(22.0))
+        .rounded_sm()
         .when(!enabled, |button| button.opacity(0.45))
         .child(
             gpui::svg()
                 .data(icon)
-                .w(px(16.0))
-                .h(px(16.0))
-                .text_color(rgb(crate::theme::TEXT)),
+                .size(px(14.0))
+                .text_color(rgb(if active && enabled {
+                    crate::theme::INPUT_FOCUS_BORDER
+                } else {
+                    crate::theme::TEXT
+                })),
         )
         .tooltip(move |_, cx| cx.new(|_| PaneTooltip(label)).into())
         .when(enabled, |button| {
