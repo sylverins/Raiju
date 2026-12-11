@@ -154,7 +154,7 @@ fn parse_dns_answer_at(
         .ok_or(DnsParseError::TruncatedAnswer)?;
     let message_through_rdata = &bytes[..next_offset];
     let name_data = match record_type {
-        5 | 12 => parse_dns_name_rdata(message_through_rdata, rdata_start)
+        2 | 5 | 12 => parse_dns_name_rdata(message_through_rdata, rdata_start)
             .map(DnsNameData::Target)
             .map(Some),
         15 => parse_dns_mx_rdata(message_through_rdata, rdata_start).map(Some),
@@ -394,16 +394,16 @@ mod tests {
     }
 
     #[test]
-    fn reads_compressed_cname_and_ptr_targets() {
-        let mut message = vec![0x10, 0x32, 0x81, 0x80, 0, 1, 0, 2, 0, 0, 0, 0];
+    fn reads_compressed_ns_cname_and_ptr_targets() {
+        let mut message = vec![0x10, 0x32, 0x81, 0x80, 0, 1, 0, 3, 0, 0, 0, 0];
         message.extend_from_slice(b"\x07example\x03com\x00\x00\x01\x00\x01");
-        for record_type in [5, 12] {
+        for record_type in [2, 5, 12] {
             message.extend_from_slice(&[0xc0, 0x0c, 0, record_type, 0, 1, 0, 0, 0, 60, 0, 6]);
             message.extend_from_slice(b"\x03www\xc0\x0c");
         }
 
-        let answers = parse_dns_answers(&message).expect("decode both answers");
-        assert_eq!(answers.len(), 2);
+        let answers = parse_dns_answers(&message).expect("decode all three answers");
+        assert_eq!(answers.len(), 3);
 
         let expected = Ok(Some(DnsNameData::Target(vec![
             b"www".to_vec(),

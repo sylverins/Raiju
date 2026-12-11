@@ -655,7 +655,12 @@ fn render_dns_answer_body(answer: &DnsAnswer<'_>) -> Div {
         })
         .children(match &answer.name_data {
             Ok(Some(DnsNameData::Target(labels))) => {
-                Some(div().child(format!("Target: {}", format_dns_name(labels))))
+                let label = if answer.record_type == 2 {
+                    "Name server"
+                } else {
+                    "Target"
+                };
+                Some(div().child(format!("{label}: {}", format_dns_name(labels))))
             }
             Ok(Some(DnsNameData::MailExchange {
                 preference,
