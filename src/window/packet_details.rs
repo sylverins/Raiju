@@ -686,6 +686,7 @@ fn render_dns_answer_body(
 ) -> Div {
     let fields_start = dns_start + answer.fixed_fields_range.start;
     let rdata_start = dns_start + answer.fixed_fields_range.end;
+    let rdata_end = rdata_start + answer.rdata.len();
 
     div()
         .flex()
@@ -726,7 +727,12 @@ fn render_dns_answer_body(
                 } else {
                     "Target"
                 };
-                Some(div().child(format!("{label}: {}", format_dns_name(labels))))
+                Some(div().child(workspace.highlightable_field(
+                    ("dns-answer-target", index),
+                    format!("{label}: {}", format_dns_name(labels)),
+                    rdata_start..rdata_end,
+                    cx,
+                )))
             }
             Ok(Some(DnsNameData::MailExchange {
                 preference,
@@ -735,8 +741,18 @@ fn render_dns_answer_body(
                 div()
                     .flex()
                     .flex_col()
-                    .child(format!("Preference: {preference}"))
-                    .child(format!("Mail exchange: {}", format_dns_name(exchange))),
+                    .child(workspace.highlightable_field(
+                        ("dns-answer-mx-preference", index),
+                        format!("Preference: {preference}"),
+                        rdata_start..rdata_start + 2,
+                        cx,
+                    ))
+                    .child(workspace.highlightable_field(
+                        ("dns-answer-mx-exchange", index),
+                        format!("Mail exchange: {}", format_dns_name(exchange)),
+                        rdata_start + 2..rdata_end,
+                        cx,
+                    )),
             ),
             Ok(None) => None,
             Err(DnsParseError::InvalidMxData) => Some(div().child("MX data could not be decoded")),
