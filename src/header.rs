@@ -1,7 +1,12 @@
 use crate::packet_time::TimeDisplayPrecision;
+use crate::window::CloseHeaderMenu;
 use crate::{menu::HeaderMenu, window::ToggleHeaderMenu};
 use gpui::{Corners, MouseButton, Pixels, div, prelude::*, px, rgb};
 use std::{cell::Cell, rc::Rc};
+
+pub(crate) fn header_height(rem_size: Pixels) -> Pixels {
+    (1.75 * rem_size).max(px(34.0))
+}
 
 pub(crate) fn render_header(
     is_opening: bool,
@@ -13,7 +18,7 @@ pub(crate) fn render_header(
     titlebar_move_pending: Rc<Cell<bool>>,
     has_client_decorations: bool,
 ) -> impl IntoElement {
-    let height = (1.75 * rem_size).max(px(34.0));
+    let height = header_height(rem_size);
     let pending_on_press = Rc::clone(&titlebar_move_pending);
     let pending_on_move = Rc::clone(&titlebar_move_pending);
     let pending_on_release = Rc::clone(&titlebar_move_pending);
@@ -38,6 +43,11 @@ pub(crate) fn render_header(
             ToggleHeaderMenu(HeaderMenu::File),
             crate::menu::render_file_menu(is_opening),
         ))
+        .when(header_menu.is_some(), |header| {
+            header.on_click(|_, window, cx| {
+                window.dispatch_action(Box::new(CloseHeaderMenu), cx);
+            })
+        })
         .child(crate::menu::render_menu_trigger(
             "view-menu-trigger",
             "View",
@@ -59,9 +69,13 @@ pub(crate) fn render_header(
                         .flex_1()
                         .min_w_0()
                         .h_full()
-                        .on_mouse_down(MouseButton::Left, move |_, _, cx| {
-                            pending_on_press.set(true);
+                        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
                             cx.stop_propagation();
+                            if header_menu.is_some() {
+                                window.dispatch_action(Box::new(CloseHeaderMenu), cx);
+                                return;
+                            }
+                            pending_on_press.set(true);
                         })
                         .on_mouse_move(move |event, window, _| {
                             if event.pressed_button == Some(MouseButton::Left)

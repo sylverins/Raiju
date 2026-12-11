@@ -42,6 +42,7 @@ pub(crate) fn render_menu_trigger(
         .child(label)
         .when(open, |trigger| trigger.bg(rgb(theme::BUTTON_HOVER)))
         .on_click(move |_, window, cx| {
+            cx.stop_propagation();
             window.dispatch_action(action.boxed_clone(), cx);
         })
         .when(open, |trigger| {

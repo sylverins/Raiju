@@ -891,9 +891,10 @@ impl Render for Workspace {
                         div()
                             .id("menu-dismiss-layer")
                             .absolute()
-                            .top_0()
+                            .top(header::header_height(window.rem_size()))
                             .left_0()
-                            .size_full()
+                            .right_0()
+                            .bottom_0()
                             .occlude()
                             .on_mouse_down(MouseButton::Left, |_, window, cx| {
                                 cx.stop_propagation();
